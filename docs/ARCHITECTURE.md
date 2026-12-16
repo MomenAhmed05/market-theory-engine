@@ -9,6 +9,7 @@ The package has one public module (`api.py`), one command line entry point (`cli
 ```
 input bars (ts UTC, close, ret, flow, volume, oi)
   -> 5-minute UTC grid, complete UTC days (288 bars/day), monthly blocks
+     (coarser bars, multiples of 5 minutes, sit on their own slots; no flow column -> returns-only background)
      r = 1e4 * ret          (returns in basis points; a return spanning a missing bar is not coded)
      f = flow               (signed order flow)
      o = 1e4 * dOI / OI     (open interest change, unused when OI is constant)
@@ -47,10 +48,10 @@ a family is enumerated, screened with a fast score, and only the best few are re
 | `CLOCK-FLOC` | same clocks | flow | next 1-24 bars |
 | `FLOW-STATE` | flow / price / drawdown threshold crossings (rarity levels) | price, flow | 3 / 12 / 48 bars |
 | `PERIODIC` | cycle P and phase (not a divisor of one day) | location or volatility | 1-24 bars |
-| `STATE-X` | trailing return, EMA of flow, round level, volatility regime | location, flow, volatility | 3-72 bars |
+| `STATE-X` | trailing return (1 h to 5 days), new 1-day high/low, EMA of flow, round level, volatility regime, previous-bar flow/return shock | location, flow, volatility | 3-72 bars |
 | `CLOCK-RET` | clock slot + sign of the trailing return | flow or price | inside / after the slot |
 | `CLOCK-SIGNED` | clock slot + sign of the window's own opening flow/return | return | 4-36 bars |
-| `DATED` | named date set (`FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or a supplied `cal_<NAME>` flag) | return location or volatility | 6-48 bars |
+| `DATED` | named date set (`FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or the dates flagged in a supplied `caldays` 0/1 column) | return location or volatility | 6-48 bars |
 | `OOV` | nothing beyond its own feature tail: a learned proposer is distilled into one feature threshold | location, volatility or flow | 1-24 bars |
 
 ## Out-of-vocabulary family

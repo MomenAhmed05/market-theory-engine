@@ -68,3 +68,41 @@ def test_cli_version():
     with pytest.raises(SystemExit) as exc:
         cli.main(["--version"])
     assert exc.value.code == 0
+
+
+def _bars_at(freq, days=70):
+    import numpy as np
+    import pandas as pd
+    ts = pd.date_range("2024-01-01", periods=int(days * pd.Timedelta("1D") / pd.Timedelta(freq)), freq=freq, tz="UTC")
+    rng = np.random.default_rng(0)
+    return pd.DataFrame({"ts": ts, "close": 100 * np.exp(np.cumsum(rng.normal(0, 1e-3, ts.size)))})
+
+
+def test_prepare_accepts_coarser_bars_and_reports_bar_size():
+    from market_theory_engine import api
+    _f, meta = api.prepare(_bars_at("60min"))
+    assert meta["bar_minutes"] == 60
+
+
+def test_prepare_refuses_bars_finer_than_5_minutes():
+    import pytest
+    from market_theory_engine import api
+    with pytest.raises(ValueError, match="5-minute"):
+        api.prepare(_bars_at("1min", days=61))
+
+
+def test_prepare_refuses_off_grid_timestamps():
+    import pandas as pd
+    import pytest
+    from market_theory_engine import api
+    df = _bars_at("5min")
+    df["ts"] = df["ts"] + pd.Timedelta(minutes=2)
+    with pytest.raises(ValueError, match="5-minute mark"):
+        api.prepare(df)
+
+
+def test_forecast_works_without_flow_column():
+    """Flow is optional: a returns-only table uses the returns-only background (no flow term)."""
+    import market_theory_engine as mte
+    fc = mte.forecast(_bars_at("5min", days=62))
+    assert len(fc.dropna()) > 0 and {"mu_bp", "sigma_bp", "dof"} <= set(fc.columns)

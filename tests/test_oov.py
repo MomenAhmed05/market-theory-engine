@@ -93,3 +93,10 @@ def test_background_stats_keys_cover_head_features():
 def test_fixed_mode_keeps_v11_gate():
     thr = family_oov.gate_thresholds(None)
     assert set(thr) == {"loc", "abs", "flow"}                     # v1.1 thresholds still shipped for oov_gate_mode="fixed"
+
+
+def test_oov_abstains_on_non_5_minute_bars():
+    s = _grid(4)
+    s["bar_steps"] = 12                                   # hourly bars on the 5-minute grid
+    rec = family_oov.oov_family(s, None, {})
+    assert rec["accepted_list"] == [] and all(h["abstained"] == ["bar_size"] for h in rec["heads"].values())

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "market-theory-engine"
-version = "1.2.0"
+version = "1.2.1"
 description = "Discover and test readable programs that explain market data, with a strong probabilistic forecaster underneath."
 readme = "README.md"
 requires-python = ">=3.10"

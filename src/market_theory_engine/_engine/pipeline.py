@@ -98,7 +98,9 @@ def load_world(path, presample_days=20):
             "local_date": np.asarray(grid.normalize().tz_localize(None).values.astype("datetime64[D]")),
             # optional declared calendar column (0/1 per bar); None when the world has none
             "caldays": (b["caldays"].to_numpy(float) if "caldays" in b.columns else None),
-            "settle": np.zeros(grid.size, bool), "oi_varies": oi_var, "bar_steps": step}
+            "settle": np.zeros(grid.size, bool), "oi_varies": oi_var, "bar_steps": step,
+            # no flow column at all -> returns-only background (stream S-C) and no flow families
+            "has_flow": bool(np.isfinite(f).any())}
 
 
 def bstar_member(s, fac, name):
@@ -111,8 +113,15 @@ def bstar_member(s, fac, name):
     if name not in ("B1MT", "B1MTL"):
         raise ValueError(f"unknown background member {name}")
     from . import background_models
-    Fa = background_models.factor_arrays(s, "S-B", fac, min_win=12, long_ret=name.endswith("L"))
+    stream = "S-B" if s.get("has_flow", True) else "S-C"       # returns only: no flow term, no flow lags
+    Fa = background_models.factor_arrays(s, stream, fac, min_win=12, long_ret=name.endswith("L"))
     return background_models.run_b1m(Fa, daytype=True, tgas=True), Fa
+
+
+def empty_grid(s):
+    """Grids of a factor that is not coded (the flow factor of a stream without flow): all NaN."""
+    n = len(s["ts"])
+    return {key: np.full(n, np.nan) for key in ("z", "nu", "mu", "sig")}
 
 
 def ladder(s, force):
@@ -126,6 +135,9 @@ def ladder(s, force):
             names[-1] = names[-1][:-6]
             names = [f"{n}@{z}" for n in names for z in ("UTC", *ZONES)]
         for fac in ("r", "f"):                   # (honest selection: prequential bits penalise over-fitting)
+            if fac == "f" and not s.get("has_flow", True):
+                best[fac], bits[fac], grids[fac] = "none", {}, empty_grid(s)
+                continue
             cand = {}
             for name in names:
                 m, Fa = bstar_member(s, fac, name)
@@ -405,6 +417,8 @@ def run_world(path, cfg=None):
     sequential_null.TAIL = cfg.get("tail_gpd")
     sequential_null.LAST.clear()
     s = load_world(path, cfg["presample_days"])
+    if not s.get("has_flow", True):                      # returns only: the flow families have nothing to model
+        cfg["families"] = [f for f in cfg["families"] if f not in ("CLOCK-FLOC", "FLOW-STATE")]
     best, bits, grids = ladder(s, force=cfg["bstar_force"])
     tmark = [time.time()]
     fsec = {"ladder": round(tmark[0] - t0, 1)}

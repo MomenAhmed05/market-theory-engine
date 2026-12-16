@@ -38,6 +38,9 @@ def _full(world_path, bstar_type):
     s = pipeline.load_world(world_path)
     grids = {}
     for fac in ("r", "f"):
+        if bstar_type.get(fac) == "none":                  # factor not coded (no flow column)
+            grids[fac] = pipeline.empty_grid(s)
+            continue
         m, Fa = pipeline.bstar_member(s, fac, bstar_type[fac])
         grids[fac] = {key: np.asarray(background_ladder.to_grid(m, Fa, key)) for key in ("z", "nu", "mu", "sig")}
     return s, grids

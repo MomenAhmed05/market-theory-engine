@@ -23,7 +23,7 @@ import pandas as pd
 
 from ._engine import pipeline, search_confirm, worlds
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 DEFAULT_DAYS = 730          # the engine's design span: the most recent 2 years of bars
 MIN_DAYS = 60               # below this there is too little history for the prequential fits
@@ -123,6 +123,18 @@ def prepare(data, days=DEFAULT_DAYS):
         if (lc.startswith("cal_") or lc == "caldays") and lc not in work.columns:
             work[lc] = pd.to_numeric(df[c], errors="coerce").astype(float).to_numpy()
     work = work.sort_values("ts").drop_duplicates("ts", keep="last").reset_index(drop=True)
+    # the engine works on a 5-minute UTC time grid: native bars of 5 minutes or a multiple of it (15 min, 1 h, 4 h,
+    # 1 day) sit on their own grid slots; finer or off-grid bars would be dropped silently, so they are refused
+    bar_min = (float(work["ts"].diff().dt.total_seconds().median()) / 60.0) if len(work) > 2 else 5.0
+    if bar_min < 5.0 - 1e-9:
+        raise ValueError(f"bars are {bar_min:g} minutes apart; the engine needs 5-minute bars or coarser "
+                         "(resample first, e.g. df.resample('5min', on='ts').agg(...))")
+    if abs(bar_min / 5.0 - round(bar_min / 5.0)) > 1e-6:
+        raise ValueError(f"bar spacing {bar_min:g} minutes is not a multiple of 5 minutes")
+    off = (work["ts"].dt.second != 0) | (work["ts"].dt.minute % 5 != 0)
+    if off.any():
+        raise ValueError(f"{int(off.sum())} timestamps are not on a 5-minute mark (e.g. {work['ts'][off].iloc[0]}); "
+                         "use bar start times on :00, :05, ... (floor them with ts.dt.floor('5min'))")
     if not has_ret:
         work["ret"] = work["close"].pct_change(fill_method=None)
     last_day = work["ts"].max().tz_convert("UTC").normalize()
@@ -139,6 +151,7 @@ def prepare(data, days=DEFAULT_DAYS):
         "start": str(work["ts"].min()),
         "end": str(work["ts"].max()),
         "n_bars": int(len(work)),
+        "bar_minutes": round(bar_min, 3),
         "days": int(days),
     }
     return work, meta
@@ -153,7 +166,7 @@ def _write_world(frame, directory, name):
 def scan(data, days=DEFAULT_DAYS, families=None, oov=None):
     """Discover mechanisms in a 5-minute market table.
 
-    The frozen families search the first two thirds of the training window and every candidate is confirmed on
+    The frozen families search the first two thirds of the window and every candidate is confirmed on
     the last third (a gain must be positive and its null test must pass).
 
     Out-of-vocabulary family (opt-in, ``oov=True``): gradient-boosted proposer heads on a generic feature matrix
@@ -176,8 +189,10 @@ def scan(data, days=DEFAULT_DAYS, families=None, oov=None):
     with tempfile.TemporaryDirectory(prefix="mte_scan_") as root:
         world_path = _write_world(frame, root, meta["world"])
         work = pathlib.Path(root) / "work"
-        (work / "train").mkdir(parents=True)
-        ptr, cut = worlds.train_file(world_path, str(work / "train"))
+        work.mkdir(parents=True)
+        # the WHOLE window is used: s2_search_confirm searches its first two thirds and confirms on the last third
+        # (the benchmark harness, not this API, holds a later test period out)
+        ptr = world_path
         pcfg = dict(pipeline.CFG, **_ENGINE_CONFIG)
         if families is not None:
             pcfg["families"] = list(families)
@@ -218,7 +233,7 @@ def scan(data, days=DEFAULT_DAYS, families=None, oov=None):
             res["accepted"] = acc
             res["finding"] = "nothing found" if not acc else f"{len(acc)} accepted program(s)"
     res["S2_confirm"] = s2
-    res["train_end"] = str(cut)
+    res["search_end"] = str(s2.get("search_end"))
     res["world_meta"] = meta
     res["engine_version"] = __version__
     return res

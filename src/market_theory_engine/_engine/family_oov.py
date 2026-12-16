@@ -360,9 +360,14 @@ def oov_family(s, grids, cfg):
 
     cfg["oov_gate_mode"]: "matched" (v1.2, default) or "fixed" (v1.1 thresholds, kept for reproduction)."""
     n = len(s["ts"])
+    mode = (cfg or {}).get("oov_gate_mode", "matched")
+    if int(s.get("bar_steps", 1)) != 1:           # features and gate pool are built for 5-minute bars only
+        note = "OOV family runs on 5-minute bars only (features and gate pool are 5-minute); no claim"
+        return {"accepted": False, "accepted_list": [], "proposed": [], "gate_mode": mode, "background": None,
+                "heads": {h: {"passed": False, "abstained": ["bar_size"]} for h in ("loc", "abs", "flow")},
+                "note": note, "best": None, "G": None}
     F, z_ret, f_raw = features(s)
     heads, ntr = _heads(F, z_ret, f_raw)
-    mode = (cfg or {}).get("oov_gate_mode", "matched")
     thrs = gate_thresholds(cfg)
     zr, nur, zf, nuf = _factors(grids)
     blk = _blk(s)
