@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "market-theory-engine"
+version = "1.2.0"
+description = "Discover and test readable programs that explain market data, with a strong probabilistic forecaster underneath."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Momen Ahmed" }]
+keywords = ["finance", "time series", "forecasting", "minimum description length", "market microstructure",
+            "interpretable machine learning", "probabilistic forecasting", "discovery"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scipy>=1.10",
+    "pyarrow>=12",
+    "numba>=0.59",
+    "lightgbm>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "ruff>=0.4"]
+
+[project.scripts]
+mte = "market_theory_engine.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/MomenAhmed05/market-theory-engine"
+Documentation = "https://github.com/MomenAhmed05/market-theory-engine/tree/main/docs"
+Issues = "https://github.com/MomenAhmed05/market-theory-engine/issues"
+Repository = "https://github.com/MomenAhmed05/market-theory-engine"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/market_theory_engine"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "tests/", "examples/", "docs/", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: full-pipeline tests that take minutes"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["F", "E9"]
