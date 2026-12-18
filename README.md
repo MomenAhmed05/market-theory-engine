@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.1-8b5a2b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.2.2-8b5a2b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Finds small readable programs in market data (5-minute bars recommended), tests each one against null tests
 built from the same data, and forecasts the return distribution bar by bar.**
@@ -16,9 +16,12 @@ it is the background the search works against and it is also the forecast.
 
 - **Readable findings.** Each accepted program prints as one line (`describe()`): when it fires, what it changes
   (price up or down, a reversal, volatility, order flow) and for how many bars. No opaque feature importances.
-- **Few false claims.** On 500 pure-noise data sets the default engine reported nothing (0 of 500). False
-  claims are the costliest error, so the bar is set high. The opt-in out-of-vocabulary family has its own,
-  looser false-claim rate (5%, see below).
+- **Few false claims.** On 500 pure-noise data sets the default engine reported nothing (0 of 500). On 1,060
+  more realistic noise data sets (volatility clustering, an intraday pattern, and in about 40% of them an intraday
+  order-flow pattern, but no planted mechanism) it reported a mechanism in 33 (3.1%, 95% interval 2.2-4.3%),
+  mostly clock-time effects that pick up the background's own intraday flow pattern. False claims are the
+  costliest error, so the bar is set high. The opt-in out-of-vocabulary family has its own, looser false-claim
+  rate (5%, see below).
 - **Strong return forecast.** On real 5-minute data it had the best forecast of the return distribution in 71 of
   72 market-years against GARCH-t, HAR and a LightGBM quantile model. On hourly US stocks it beat an LSTM and a
   TCN on all 40 stocks, and TimesFM 2.5 on all 10 stocks it was run on.
@@ -49,7 +52,7 @@ Fifteen comparisons, fixed in advance. Verdicts are the ones printed on the scor
 | 5 | Volatility forecast (QLIKE, 72 stream-years) | best in 30 / 72 | LightGBM 35 / 72 | **loses** |
 | 6 | Return forecast on fresh synthetic worlds (four sets, bits per bar) | 0.087 | GARCH-t 0.092, LightGBM 0.093 | **slightly behind** |
 | 7 | Discovery, two-year synthetic worlds | 18 of 66 planted | event study 6, LASSO 7 | **win** |
-| 8 | False claims on pure noise (500 worlds) | 0 | — | **win** |
+| 8 | False claims on pure noise (500 worlds); realistic-background noise (1,060 worlds) | 0; 33 (3.1%) | — | **win** on pure noise |
 | 9 | Blind two-year worlds (final vs previous system) | 9 of 51 vs 2 of 51 | previous system | **win** |
 | 10 | Mechanisms outside its vocabulary (sealed, 117 identifiable) | 2 default; 54 with opt-in OOV v1.2, false claims 5% on noise, 0 of 241 on an unseen generator | LightGBM 70, but false claims 77% on noise, 100% on the unseen generator | **mixed** (lower recall, far fewer false claims) |
 | 11 | Known release-day volatility jumps (employment, retail sales, FOMC; 5 streams each) | 0 of 5 for each, with no calendar | event study given the calendar: 4, 2 and 4 of 5 | **loses** (rerun with the calendar running) |
@@ -78,7 +81,7 @@ forecast on all 40 stocks against a canonical LSTM and a TCN, with 95% intervals
 
 **Discovery.** In two-year synthetic worlds with planted mechanisms the engine finds 18 of 66, against 6 for an
 event study and 7 for LASSO at the same false-claim rate. On 500 pure-noise worlds it reports nothing (95% upper
-bound 0.76%). On 64 fresh, sealed worlds it found 9 of 51 identifiable mechanisms (the previous version: 2), with
+bound 0.76%); on 1,060 noise worlds with a realistic background it reports a mechanism in 3.1%. On 64 fresh, sealed worlds it found 9 of 51 identifiable mechanisms (the previous version: 2), with
 no claim on the 12 worlds that had no mechanism.
 
 ### Where it fails

@@ -106,3 +106,12 @@ def test_forecast_works_without_flow_column():
     import market_theory_engine as mte
     fc = mte.forecast(_bars_at("5min", days=62))
     assert len(fc.dropna()) > 0 and {"mu_bp", "sigma_bp", "dof"} <= set(fc.columns)
+
+
+def test_state_value_absf1():
+    """1.2.2 fix: the confirm stage recomputes an accepted ABSF1 state (|previous-bar flow shock|); 1.2.1 raised
+    KeyError 'ABSF1' there."""
+    from market_theory_engine._engine.family_periodic_state import state_value
+    zf = np.array([0.5, -2.0, 1.0, np.nan])
+    v = state_value({}, np.zeros(4), zf, "ABSF1")
+    assert np.isnan(v[0]) and np.allclose(v[1:], [0.5, 2.0, 1.0])

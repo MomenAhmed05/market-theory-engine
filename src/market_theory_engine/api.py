@@ -23,7 +23,7 @@ import pandas as pd
 
 from ._engine import pipeline, search_confirm, worlds
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 
 DEFAULT_DAYS = 730          # the engine's design span: the most recent 2 years of bars
 MIN_DAYS = 60               # below this there is too little history for the prequential fits

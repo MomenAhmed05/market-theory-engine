@@ -120,6 +120,16 @@ By difficulty: easy 10/22, medium 6/21, hard 2/23.
 - worlds with any false claim: **0 of 500** (Wilson 95% upper bound 0.76%)
 - crashes: 0.
 
+**Realistic-background noise (added in 1.2.2).** 1,060 further noise worlds with no planted mechanism but a
+realistic background: volatility clustering, an intraday volatility pattern, and in about 40% of them an intraday
+order-flow pattern. Default engine:
+
+- worlds with any false claim: **33 of 1,060 = 3.1%** (Wilson 95% interval 2.2-4.3%)
+- accepted families: clock-time flow effects (CLOCK-FLOC), signed clock effects and periodic effects; most of them
+  pick up the background's own intraday flow pattern rather than chance
+- one world crashed version 1.2.1 (`KeyError: 'ABSF1'` in the confirm stage); fixed in 1.2.2, and that world is
+  included in the count above.
+
 ## 9. Blind two-year worlds: final vs previous system (card 09)
 
 64 fresh worlds (51 identifiable mechanisms, 1 non-identifiable, 12 controls), frozen before seeing the data.

@@ -38,6 +38,8 @@ def state_value(s, zr, zf, name):
     """One state series by name (standard states, or the extra states DD_* / INVD_*)."""
     if name.startswith(("DD_", "INVD_")):
         return extra_states(s)[name]
+    if name == "ABSF1":                                # |flow SHOCK of the previous bar| (statex_absflow)
+        return np.abs(np.r_[np.nan, np.asarray(zf, float)[:-1]])
     if name.startswith(("TRET_S_", "BRK")):                # short-horizon states
         return short_states(s)[name]
     if name in ("ZF1", "ZR1"):                          # signed SHOCK states (previous bar)
