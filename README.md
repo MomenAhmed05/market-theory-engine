@@ -2,39 +2,37 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.2-8b5a2b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.2.3-8b5a2b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
-**Finds small readable programs in market data (5-minute bars recommended), tests each one against null tests
-built from the same data, and forecasts the return distribution bar by bar.**
+**Find the market patterns that survive a fair test. Every loss published.**
 
-Market Theory Engine (MTE) searches one market series for small, readable programs: an effect at a clock time,
-on certain dates, after a state crossing, or in a repeating cycle. Each candidate is scored by how many bits it
-saves when the data are encoded, then tested against null tests: copies of the same data in which the candidate's
-link to time or state is broken. A program is reported only if it also holds on the last third of the data, which
-the search never saw. Underneath sits a past-only Student-t model of each bar's location, volatility and tails;
-it is the background the search works against and it is also the forecast.
+Market Theory Engine (MTE) searches 5-minute price bars for small, readable patterns: a clock time, a flow
+threshold, a repeating cycle, a state. It keeps a pattern only if it beats scrambled copies of the same data and
+still holds on the part of the data the search never saw. It also gives a past-only forecast of each bar's return
+distribution.
 
-- **Readable findings.** Each accepted program prints as one line (`describe()`): when it fires, what it changes
-  (price up or down, a reversal, volatility, order flow) and for how many bars. No opaque feature importances.
-- **Few false claims.** On 500 pure-noise data sets the default engine reported nothing (0 of 500). On 1,060
-  more realistic noise data sets (volatility clustering, an intraday pattern, and in about 40% of them an intraday
-  order-flow pattern, but no planted mechanism) it reported a mechanism in 33 (3.1%, 95% interval 2.2-4.3%),
-  mostly clock-time effects that pick up the background's own intraday flow pattern. False claims are the
-  costliest error, so the bar is set high. The opt-in out-of-vocabulary family has its own, looser false-claim
-  rate (5%, see below).
-- **Strong return forecast.** On real 5-minute data it had the best forecast of the return distribution in 71 of
-  72 market-years against GARCH-t, HAR and a LightGBM quantile model. On hourly US stocks it beat an LSTM and a
-  TCN on all 40 stocks, and TimesFM 2.5 on all 10 stocks it was run on.
-- **Opt-in learned proposals with a background-matched gate.** For mechanisms outside the fixed grammar, a
-  gradient-boosted proposer is distilled into one readable feature-tail rule. Its gate (v1.2) compares each
-  world with the 25 most similar pure-background worlds of a 402-world, three-generator pool, and abstains when
-  the background is unlike any of them. Sealed test: 54 of 117 mechanisms found (LightGBM 70), with false claims
-  on 5% of noise worlds and 0 of 241 worlds of a generator never used in development, where LightGBM and the
-  previous gate claim something in 77% and 72% of noise worlds and in 100% of the unseen generator's worlds. Off
-  by default; `oov=True` / `--oov`.
-- **Honest failures.** It finds fewer out-of-vocabulary mechanisms than LightGBM, its volatility forecast is
-  behind LightGBM's, it missed release-day volatility jumps in a test where it had no release calendar, and it
-  cannot date when a mechanism starts or stops. All losses are in the scorecard below.
+![MTE hero card](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/hero-card-1280x640.png)
+
+**[Quick start](#quick-start) · [All 15 comparisons](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md) · [Where it loses](#where-it-fails) · [How it works](#how-it-works) · [Check it yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md)**
+
+- **0 of 500 pure-noise datasets:** no pattern claimed (95% upper bound 0.76%). On 1,060 noise datasets with a
+  realistic background (volatility clusters, an intraday pattern, and in about 40% an intraday order-flow
+  pattern, but nothing planted): **33 of 1,060 = 3.1%** (95% interval 2.2-4.3%).
+- **Best return-distribution forecast (log score) in 71 of 72 market-years** against GARCH-t, HAR and a LightGBM
+  quantile model (15 real markets: FX, gold, Nasdaq futures, the S&P 500 ETF and nine crypto perpetuals,
+  2010-2023; its advantage is above zero with 95% confidence in all 15 markets).
+- **Better return forecast (log score) in 435 of 435 US hourly stock-years** than an LSTM and a TCN (40 large caps,
+  2005-2015), and in 10 of 10 one-year stocks against zero-shot TimesFM 2.5.
+- **Published loss - volatility (QLIKE):** best in 30 of 72 market-years; LightGBM is best in 35. More losses:
+  [unknown pattern types, scheduled releases, break dating, the forced seller](#where-it-fails).
+
+```bash
+pip install market-theory-engine
+mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # download, test, print the verdicts, draw the card
+```
+
+Benchmark results are run by the author; [check the engine yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md). Research software, not
+investment advice.
 
 ## Benchmarks vs competitors
 
@@ -67,7 +65,7 @@ Full tables, exact numbers and the chart for every comparison: [`docs/BENCHMARKS
 
 ![The real markets](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/02_real_markets.jpg)
 
-**Return forecast on real 5-minute data.** 15 markets: FX, gold, Nasdaq futures, the S&P 500 ETF and ten crypto
+**Return forecast on real 5-minute data.** 15 markets: FX, gold, Nasdaq futures, the S&P 500 ETF and nine crypto
 perpetuals, 2010 to 2023. The score D is the log-score gain over a forecast that ignores time and history, in
 bits per bar (higher is better). The engine is best in 71 of 72 market-years; in the chart the thin bar is the
 best of GARCH-t, HAR and LightGBM, and the engine's lead has a 95% interval above zero on all 15 markets. On the
@@ -125,8 +123,14 @@ pip install -e ".[dev]"
 ```
 
 There is no npm package: the engine runs on NumPy, SciPy and Numba, so it needs Python 3.10 or newer.
-Dependencies (installed automatically): numpy, pandas, scipy, pyarrow, numba, lightgbm. Numba compiles a few
-small functions on first use, which takes a few seconds once.
+Dependencies (installed automatically): numpy, pandas, scipy, pyarrow, numba, lightgbm, matplotlib (for the
+verdict card). Numba compiles a few small functions on first use, which takes a few seconds once.
+
+For the MCP server (use the engine from Claude, Cursor or another AI assistant), add the `mcp` extra:
+
+```bash
+pip install "market-theory-engine[mcp]"
+```
 
 Check the install:
 
@@ -135,6 +139,52 @@ mte --version
 ```
 
 ## Quick start
+
+### One command: `mte check`
+
+`mte check` downloads 5-minute bars from the Binance public data archive (free, no key; Binance's own data terms
+apply), runs the scan and the forecast, prints each passed pattern as a plain-English sentence and saves a JSON
+result and a verdict card (PNG) to share.
+
+```bash
+mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # USD-M perpetual, a fixed window
+mte check ETHUSDT --market spot --days 120                # the most recent 120 days of spot data
+mte check my_bars.parquet                                 # your own data (columns: see Input data below)
+```
+
+The first command prints (real output, 1.2.3, about one minute on one core):
+
+```text
+Market Theory Engine 1.2.3 - BTCUSDT_um_2022-10-01_2023-01-01
+window: 2022-10-01 00:00:00+00:00 .. 2022-12-31 23:55:00+00:00  (92 days, 26,496 bars)
+search on the first two thirds, check on the unseen last third (from 2022-12-01 00:00:00+00:00)
+
+NOT SHOWN: no pattern in the engine's vocabulary passed in this window.
+  (That is not proof of no pattern: the engine misses many; see 'Where it fails' in the README.)
+
+forecast: 20,736 bars, mean sigma 7.2 bp, median dof 4.8 (past-only Student-t)
+```
+
+**PASSED** means: unlikely to be chance in this window, and it held on the unseen last third. It does not mean the
+pattern will continue. **NOT SHOWN** means nothing in the engine's vocabulary passed; it is not proof that no
+pattern exists. Symbol mode uses 180 days unless you give `--start` or `--days`; a check takes about 1 minute for
+3 months and longer for longer windows, or when a pattern passes (its null tests then run in full). Results go to
+`mte_check_out/` (`-o` to change, `--no-card` to skip the PNG). Stocks, FX and other markets: pass your own file.
+
+### From an AI assistant (MCP)
+
+With the `mcp` extra installed, `mte-mcp` is a Model Context Protocol server with four tools: `mte_check`,
+`mte_check_file`, `mte_forecast` and `mte_scorecard` (the published numbers, with the losses). An assistant or
+agent can then make a pattern pass a fair test before it acts on it.
+
+```bash
+claude mcp add mte -- mte-mcp                                   # Claude Code
+```
+
+Claude Desktop, Cursor and other MCP clients: add `{"mcpServers": {"mte": {"command": "mte-mcp"}}}` to the
+client's MCP configuration.
+
+### Python
 
 ```python
 import market_theory_engine as mte
@@ -268,6 +318,7 @@ More detail on the modules and the math: [`docs/ARCHITECTURE.md`](https://github
 - [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md): all 15 comparisons with exact numbers, definitions and links to
   the 14 chart cards.
 - [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md): pipeline, program grammar, null tests, module map.
+- [`docs/REPRODUCE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md): four checks anyone can run on the engine.
 - [`docs/figures/`](https://github.com/MomenAhmed05/market-theory-engine/tree/main/docs/figures): the 14 benchmark cards (JPEG).
 - [`examples/quickstart.py`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/examples/quickstart.py): a self-contained example on generated 5-minute bars.
 
@@ -275,6 +326,14 @@ More detail on the modules and the math: [`docs/ARCHITECTURE.md`](https://github
 
 Issues and pull requests are welcome. Use `ruff` for style (`ruff check .`) and run the tests with `pytest`.
 The engine is deterministic given the same input data; include the data span and `--days` with any report.
+
+## Changelog
+
+- **1.2.3**: `mte check` (one command from a Binance symbol or your own file to plain-English verdicts and a
+  verdict card) and an MCP server (`mte-mcp`, extra `[mcp]`). The engine code is unchanged, so every benchmark
+  number above still applies.
+- **1.2.2**: fix for a confirm-stage error (`KeyError 'ABSF1'`); realistic-background noise result added.
+- **1.2.1**: returns-only data works; input checks for bar size; scan uses the whole window.
 
 ## License
 

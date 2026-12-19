@@ -1,4 +1,4 @@
-"""Command line interface: ``mte scan`` and ``mte forecast``."""
+"""Command line interface: ``mte check``, ``mte scan`` and ``mte forecast``."""
 from __future__ import annotations
 
 import argparse
@@ -76,6 +76,19 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"market-theory-engine {api.__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    pc = sub.add_parser("check", help="one command: data -> plain-English verdicts + verdict card",
+                        description="Download public 5-minute bars (Binance archive) or read your own file, run the "
+                                    "engine, print plain-English verdicts and save a JSON result and a verdict card.")
+    pc.add_argument("source", help="Binance symbol (e.g. BTCUSDT) or a .parquet / .csv file (ts, close[, flow, volume])")
+    pc.add_argument("--market", default="um", choices=["um", "spot"],
+                    help="Binance market: um = USD-M perpetuals (default) or spot")
+    pc.add_argument("--start", help="UTC start date, symbol mode (default: --days before --end)")
+    pc.add_argument("--end", help="UTC end date, exclusive, symbol mode (default: today)")
+    pc.add_argument("--days", type=int, default=None,
+                    help="window length in days (symbol mode default 180; file mode: most recent N, default 730)")
+    pc.add_argument("-o", "--out", default="mte_check_out", help="output folder (default: mte_check_out)")
+    pc.add_argument("--no-card", action="store_true", help="do not draw the verdict card PNG")
+
     ps = sub.add_parser("scan", help="discover mechanisms in a 5-minute market table")
     ps.add_argument("data", help=".parquet or .csv with columns ts, close and optional ret, flow, volume, oi")
     ps.add_argument("--days", type=int, default=api.DEFAULT_DAYS, help="window: most recent N days (default 730)")
@@ -88,6 +101,17 @@ def main(argv=None):
     pf.add_argument("-o", "--out", default=None, help="forecast file (default: <name>_forecast.parquet)")
 
     args = parser.parse_args(argv)
+    if args.command == "check":
+        from . import check
+        try:
+            rec = check.check(args.source, args.market, args.start, args.end, args.days, args.out,
+                              card=not args.no_card)
+        except (ValueError, FileNotFoundError) as e:
+            print(f"mte check: {e}", file=sys.stderr)
+            return 2
+        print(rec["summary"])
+        print("\nWrote: " + "  ".join(rec["paths"].values()))
+        return 0
     stem = pathlib.Path(args.data).stem if not isinstance(args.data, pd.DataFrame) else "data"
 
     if args.command == "scan":

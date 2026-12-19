@@ -18,7 +18,7 @@ comparisons.
 ## 1. Density forecast on real 5-minute data (card 02)
 
 15 markets: FX (EURUSD, GBPUSD, EURGBP 2015-2021), gold (2010-2017), Nasdaq futures (2013-2017), SPY
-(2019-2022), ten crypto perpetuals (2020-2023). 72 market-years, 3 rivals: GARCH-t, HAR, LightGBM quantile
+(2019-2022), nine crypto perpetuals (2020-2023). 72 market-years, 3 rivals: GARCH-t, HAR, LightGBM quantile
 model. All methods share the same bars and warm-up.
 
 - Best D in **71 of 72** market-years (LightGBM 1). Paired lead 95% interval above zero on all 15 markets.

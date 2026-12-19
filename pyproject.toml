@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "market-theory-engine"
-version = "1.2.2"
+version = "1.2.3"
 description = "Discover and test readable programs that explain market data, with a strong probabilistic forecaster underneath."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,13 +31,16 @@ dependencies = [
     "pyarrow>=12",
     "numba>=0.59",
     "lightgbm>=4.0",
+    "matplotlib>=3.7",
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp>=1.2"]
 dev = ["pytest>=7", "ruff>=0.4"]
 
 [project.scripts]
 mte = "market_theory_engine.cli:main"
+mte-mcp = "market_theory_engine.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/MomenAhmed05/market-theory-engine"
