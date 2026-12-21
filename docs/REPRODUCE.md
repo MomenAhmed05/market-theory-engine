@@ -28,7 +28,7 @@ n = days * 288
 ts = pd.date_range("2023-01-02", periods=n, freq="5min", tz="UTC")
 ret = rng.standard_t(5, size=n) * 0.0015
 # Plant a weekday 14:00 UTC return bump (+20 bp)
-ret = ret + ((ts.hour == 14) & (ts.minute == 0) & (ts.dayofweek < 5)) * 0.0020
+ret = ret + ((ts.hour == 14) & (ts.minute == 0) & (ts.day_of_week < 5)) * 0.0020
 df = pd.DataFrame({"ts": ts, "close": 100 * np.exp(np.cumsum(ret)), "ret": ret,
                    "flow": rng.uniform(-1, 1, n), "volume": rng.uniform(1e3, 5e3, n), "oi": np.nan})
 

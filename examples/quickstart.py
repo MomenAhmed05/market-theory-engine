@@ -19,7 +19,7 @@ def synthetic_bars(days=90, seed=7):
     n = days * 288
     ts = pd.date_range("2023-01-02", periods=n, freq="5min", tz="UTC")
     r = rng.standard_t(5, size=n) * 0.0015
-    clock = ((ts.hour == 14) & (ts.minute == 0) & (ts.dayofweek < 5)).astype(float)
+    clock = ((ts.hour == 14) & (ts.minute == 0) & (ts.day_of_week < 5)).astype(float)
     r = r + clock * 0.0020
     close = 100.0 * np.exp(np.cumsum(r))
     flow = rng.uniform(-1.0, 1.0, size=n)

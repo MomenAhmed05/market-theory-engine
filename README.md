@@ -96,7 +96,7 @@ git clone https://github.com/MomenAhmed05/market-theory-engine && cd market-theo
 pip install -e ".[dev]"
 ```
 
-Requires Python 3.10+. Core dependencies (installed automatically): `numpy`, `pandas` (2.x or 3.x), `scipy`, `pyarrow`, `numba`, `lightgbm`, `matplotlib`. Numba compiles a few numerical kernels on first use (takes a few seconds once).
+Requires Python 3.10+. Core dependencies (installed automatically): `numpy`, `pandas` (2.x or 3.x), `scipy`, `pyarrow`, `numba`, `lightgbm`, `scikit-learn`, `matplotlib`. Numba compiles a few numerical kernels on first use (takes a few seconds once).
 
 For the MCP server (use MTE from AI assistants):
 
@@ -107,7 +107,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # 1.3.0
+mte --version    # market-theory-engine 1.3.0
 ```
 
 ## Quick start
@@ -145,9 +145,11 @@ breaks = mte.date("bars.parquet", findings=findings, segment_selective=True)
 # 4. Detect a hidden multi-day forced seller in a cross-sectional return panel
 panel_res = mte.scan_panel(panel_returns, max_days=4, hours_per_day=6, reversion_filter=True)
 
-# 5. Fit and simulate realistic synthetic market bars
-gen = mte.MTEGenV3().fit("bars.parquet")
-synthetic = gen.sample(n_bars=20_000, seed=42)
+# 5. Fit and simulate realistic synthetic market bars (standalone / opt-in)
+import pandas as pd
+bars = pd.read_parquet("bars.parquet")
+gen = mte.MTEGenV3().fit(bars)
+synthetic = gen.simulate(bars["ts"], seed=42)
 ```
 
 ### Command-line subcommands
@@ -171,7 +173,7 @@ With `market-theory-engine[mcp]` installed, `mte-mcp` exposes six tools: `mte_ch
 
 ### Real vs tradeable (off by default)
 
-A statistical pass does not guarantee a pattern clears trading costs. `mte.tradeable()` (or `mte check --cost-bp X --holdout-days H`) scores net basis points per firing **strictly on fresh holdout bars** after the scan window ends (`holdout_from > result["world_meta"]["end"]`). Without a fresh holdout, the verdict is always `NOT ASSESSED` (with same-window numbers stored only under `same_window`), preventing selection bias on the confirmation third. Supports flat or per-bar cost schedules, `fill="open"` (to test opening-gap effects), `force_offset`, and bootstrap or Student-t confidence intervals.
+A statistical pass does not guarantee a pattern clears trading costs. `mte.tradeable()` (or `mte check --cost-bp X --holdout-days H`, and the optional `cost_bp` / `holdout_days` arguments on MCP `mte_check` / `mte_check_file`) scores net basis points per firing **strictly on fresh holdout bars** after the scan window ends (`holdout_from > result["world_meta"]["end"]`). Without a fresh holdout, the verdict is always `NOT ASSESSED` (with same-window numbers stored only under `same_window`), preventing selection bias on the confirmation third. Supports flat or per-bar cost schedules, `fill="open"` (to test opening-gap effects), `force_offset`, and bootstrap or Student-t confidence intervals.
 
 ### Input data
 
@@ -217,7 +219,7 @@ flowchart TD
 4. **Sequential null calibration.** Every family re-runs its full search on shifted or rotated copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for confirmation) at `alpha = 0.01` split across families, with exact fallback when tail fits are heavy-tailed.
 5. **Two-stage confirmation & deduplication.** Candidates found on the first two thirds are re-tested on the unseen last third and kept only if their gain is positive, their confirmation null passes, and their gain stays positive in **both halves** of the last third. Programs overlapping by more than 50% of episodes are deduplicated.
 6. **Self-calibrating out-of-vocabulary family (`scan(..., oov=True)`).** Opt-in 4-head LightGBM proposer on residualized features, distilled into multi-block threshold rules and tested on the unseen last third with an in-sample shift null — requiring **zero external reference pool and zero abstention**.
-7. **Break dating, panel unwinds, and synthesis.** `date()` runs segment-selective scanning plus autocorrelation-safe block-permutation CUSUM to date starts, stops, and bursts with 90% CIs; `scan_panel(reversion_filter=True)` pairs Bayesian multi-day unwind detection with a leave-one-out reversion classifier to reject permanent repricing; `MTEGenV3` simulates calibrated synthetic paths from the fitted asymmetric volatility and seasonality model.
+7. **Break dating, panel unwinds, and synthesis.** `date()` runs segment-selective scanning plus autocorrelation-safe block-permutation CUSUM to date starts, stops, and bursts with 90% CIs; `scan_panel(reversion_filter=True)` pairs Bayesian multi-day unwind detection with a leave-one-out reversion classifier to reject permanent repricing; `MTEGenV3` is a standalone opt-in synthetic generator (`mte generate` or `MTEGenV3().fit(df).simulate(ts, seed=...)`) sharing the same asymmetric volatility and seasonality math (not used inside `scan()`'s shift nulls).
 
 Full architectural details and module map: [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md).
 
