@@ -171,6 +171,8 @@ With `market-theory-engine[mcp]` installed, `mte-mcp` exposes six tools: `mte_ch
 {"mcpServers": {"mte": {"command": "mte-mcp"}}}
 ```
 
+You can also view the server on [Glama](https://glama.ai/mcp/servers/MomenAhmed05/market-theory-engine) to browse its tools, inspect its quality score, or test it online with [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ### Real vs tradeable (off by default)
 
 A statistical pass does not guarantee a pattern clears trading costs. `mte.tradeable()` (or `mte check --cost-bp X --holdout-days H`, and the optional `cost_bp` / `holdout_days` arguments on MCP `mte_check` / `mte_check_file`) scores net basis points per firing **strictly on fresh holdout bars** after the scan window ends (`holdout_from > result["world_meta"]["end"]`). Without a fresh holdout, the verdict is always `NOT ASSESSED` (with same-window numbers stored only under `same_window`), preventing selection bias on the confirmation third. Supports flat or per-bar cost schedules, `fill="open"` (to test opening-gap effects), `force_offset`, and bootstrap or Student-t confidence intervals.
