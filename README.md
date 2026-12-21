@@ -2,107 +2,82 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.3-8b5a2b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.3.0-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
-**Find the market patterns that survive a fair test. Every loss published.**
+**Find the market patterns that survive a fair test. Date when they start or stop. Every loss published.**
 
-Market Theory Engine (MTE) searches 5-minute price bars for small, readable patterns: a clock time, a flow
-threshold, a repeating cycle, a state. It keeps a pattern only if it beats scrambled copies of the same data and
-still holds on the part of the data the search never saw. It also gives a past-only forecast of each bar's return
-distribution.
+Market Theory Engine (MTE) is an open-source Python library and CLI for financial time series. On 5-minute to daily bars it:
+
+1. **Forecasts** full past-only Student-t return densities and calibrated multi-step variance (`forecast()`).
+2. **Discovers** small, readable mechanisms — clock times, calendar releases, cycles, state thresholds, and opt-in out-of-vocabulary rules — keeping only patterns that beat scrambled copies of the same data and hold on the unseen last third (`scan()`).
+3. **Dates** structural breaks when a mechanism turns on, shuts off, or bursts, with permutation p-values and 90% confidence intervals (`date()`).
+4. **Detects** hidden multi-day forced unwinds in cross-sectional return panels while rejecting ordinary permanent repricing (`scan_panel()`).
+5. **Checks tradeability** after explicit round-trip trading costs strictly on fresh holdout bars the scan never saw (`tradeable()`).
+6. **Synthesizes** realistic intraday/hourly return paths calibrated to your market's asymmetric volatility, tails, and intraday seasonality (`MTEGenV3`).
 
 ![MTE hero card](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/hero-card-1280x640.png)
 
 **[Quick start](#quick-start) · [All 15 comparisons](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md) · [Where it loses](#where-it-fails) · [How it works](#how-it-works) · [Check it yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md)**
 
-- **0 of 500 pure-noise datasets:** no pattern claimed (95% upper bound 0.76%). On 1,060 noise datasets with a
-  realistic background (volatility clusters, an intraday pattern, and in about 40% an intraday order-flow
-  pattern, but nothing planted): **33 of 1,060 = 3.1%** (95% interval 2.2-4.3%).
-- **Best return-distribution forecast (log score) in 71 of 72 market-years** against GARCH-t, HAR and a LightGBM
-  quantile model (15 real markets: FX, gold, Nasdaq futures, the S&P 500 ETF and nine crypto perpetuals,
-  2010-2023; its advantage is above zero with 95% confidence in all 15 markets).
-- **Better return forecast (log score) in 435 of 435 US hourly stock-years** than an LSTM and a TCN (40 large caps,
-  2005-2015), and in 10 of 10 one-year stocks against zero-shot TimesFM 2.5.
-- **Published loss - volatility (QLIKE):** best in 30 of 72 market-years; LightGBM is best in 35. More losses:
-  [unknown pattern types, scheduled releases, break dating, the forced seller](#where-it-fails).
+- **3 of 1,000 realistic-background noise datasets (`0.30%`, 95% CI `0.10–0.88%`):** 10× lower false-claim rate than v1.2 (`3.1%`) on noise with volatility clustering, intraday volatility profiles, and intraday order-flow seasonality.
+- **Best return-density forecast in 72 of 72 market-years and best volatility forecast (QLIKE) in 69 of 72 market-years** against GARCH-t, HAR, and LightGBM quantile regression (15 real markets, 2010–2023; strictly causal — no contemporaneous flow in return forecasts; 95% paired lead above zero on all 15 markets).
+- **Ahead of LSTM and TCN on all 40 hourly US stocks** (435 stock-years, mean QLIKE `1.85` vs `3.15–3.32`), and **10 of 10** one-year stocks against zero-shot TimesFM 2.5.
+- **Breaks dated within 10 days in 37 of 72 two-year break worlds (`51%`)** across three independent test sets (up from `0 of 23` in v1.2); **auto-discovers US Employment Report volatility spikes on 4 of 5 macro markets with zero calendar given** (up from `0 of 5` in v1.2).
+- **Published losses:** daily-bar forecasting (`40 of 65` market-years), event-bar return density (`26 of 72`, behind LightGBM `44 of 72`), Retail Sales calendar discovery (`0 of 5` due to single-step competition with NFP), and lower out-of-vocabulary recall than LightGBM on pure flow-persistence rules. See [Where it fails](#where-it-fails).
 
 ```bash
 pip install market-theory-engine
-mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # download, test, print the verdicts, draw the card
+mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # download, test, print verdicts, draw card
 ```
 
-Benchmark results are run by the author; [check the engine yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md). Research software, not
-investment advice.
+Benchmark results are run by the author on pre-specified rules; [check the engine yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md). Research software, not investment advice.
 
-## Benchmarks vs competitors
+## Benchmarks vs competitors (v1.3.0)
 
 ![Overview](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/01_overview.jpg)
 
-Fifteen comparisons, fixed in advance. Verdicts are the ones printed on the scorecard card
-([`docs/figures/14_scorecard.jpg`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/14_scorecard.jpg)).
+Fifteen comparisons, fixed in advance. Every number below comes from **v1.3.0** with strictly causal forecasts. Verdicts match the scorecard ([`docs/figures/14_scorecard.jpg`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/14_scorecard.jpg)).
 
-| # | Comparison | Engine | Best rival | Verdict |
-|---|------------|--------|------------|---------|
-| 1 | Return forecast, real 5-minute data (72 stream-years) | best in 71 / 72 | GARCH-t, HAR, LightGBM | **win** |
-| 2 | Hourly US stocks vs deep models (40 stocks, 435 stock-years) | better return forecast in 435 / 435 stock-years vs LSTM and TCN; 10 / 10 vs TimesFM | LSTM, TCN, TimesFM 2.5 | **win** |
-| 3 | Other bar sizes (15m, 60m, 240m; 15 streams) | on par: 72/72, 71/72, 64/67 best | GARCH-t, HAR, LightGBM | **on par** (daily loses) |
-| 4 | Return path after scheduled releases (CRPS, lower is better) | 11.77 | GARCH with event terms 12.12, LightGBM quantile 12.92, event climatology 13.29 | **mixed** (its 90% interval covers only 69%) |
-| 5 | Volatility forecast (QLIKE, 72 stream-years) | best in 30 / 72 | LightGBM 35 / 72 | **loses** |
-| 6 | Return forecast on fresh synthetic worlds (four sets, bits per bar) | 0.087 | GARCH-t 0.092, LightGBM 0.093 | **slightly behind** |
-| 7 | Discovery, two-year synthetic worlds | 18 of 66 planted | event study 6, LASSO 7 | **win** |
-| 8 | False claims on pure noise (500 worlds); realistic-background noise (1,060 worlds) | 0; 33 (3.1%) | — | **win** on pure noise |
-| 9 | Blind two-year worlds (final vs previous system) | 9 of 51 vs 2 of 51 | previous system | **win** |
-| 10 | Mechanisms outside its vocabulary (sealed, 117 identifiable) | 2 default; 54 with opt-in OOV v1.2, false claims 5% on noise, 0 of 241 on an unseen generator | LightGBM 70, but false claims 77% on noise, 100% on the unseen generator | **mixed** (lower recall, far fewer false claims) |
-| 11 | Known release-day volatility jumps (employment, retail sales, FOMC; 5 streams each) | 0 of 5 for each, with no calendar | event study given the calendar: 4, 2 and 4 of 5 | **loses** (rerun with the calendar running) |
-| 12 | Known clock-time effects (London fix, open, quarter-hour) | already priced in the forecast | — | **priced** |
-| 13 | Dating a start or stop (23 break worlds) | 0 of 23 | PELT 0, BOCPD 0 | **loses** (no method) |
-| 14 | Hidden forced seller (1,200 panels) | power 0.80 at 3.3% alarms | chi-square 0.93 at 2.7% | **mixed** (19% vs 100% false calls on repricing) |
-| 15 | Explanations recur across streams | 1 of 9 recur; 10 / 10 stable | — | **mixed** |
+| # | Comparison | Engine (v1.3.0) | Best rival | Verdict |
+|---|------------|-----------------|------------|---------|
+| 1 | Return density forecast, real 5-minute data (72 market-years) | best in **72 / 72** (15/15 CI > 0) | GARCH-t, HAR, LightGBM (0 / 72) | **win** |
+| 2 | Volatility forecast, real 5-minute data (QLIKE, 72 market-years) | best in **69 / 72** (15/15 full markets) | HAR 2 / 72, LightGBM 1 / 72 | **win** |
+| 3 | Hourly US stocks vs deep models (40 stocks, 435 stock-years) | ahead on **40 / 40** vs LSTM & TCN (mean QLIKE 1.85); **10 / 10** vs TimesFM | LSTM (3.32), TCN (3.15), TimesFM 2.5 | **win** |
+| 4 | Other bar sizes (15m, 60m, 240m, 1d; 15 markets) | on par: **72/72, 70/72, 62/67** D & **66/72, 68/72, 59/67** F; daily **40/65** | GARCH-t, HAR, LightGBM | **on par** (daily loses) |
+| 5 | Return path after scheduled releases (284 test events) | CRPS **11.69 bp**, 90% coverage **88.4%** | GARCH+events 12.02 (71.8%), LightGBM 13.01 (84.2%) | **win** |
+| 6 | Fresh synthetic worlds (128 worlds, 4 regimes) | **Rank 1 in 4 / 4** regimes | LightGBM, GARCH-t | **win** |
+| 7 | False claims on realistic-background noise (1,000 fresh worlds) | **3 / 1,000 (0.30%)**, 95% CI 0.10–0.88% | v1.2: 3.1%; Event Study / LASSO: 100% on controls | **win** |
+| 8 | Discovery, two-year worlds (66 planted, 8 controls) | **18 / 66** (`3/49 = 6.1%` false, **0/8** controls; state **2/12** + **10/72** fresh) | LASSO 7 / 66 (123 false, 2/8 ctl), Event Study 6 / 66 | **win** |
+| 9 | Calibrated synthetic market generator (20 hourly tickers × 3 seeds) | **#1 composite rank 2.42**, 95% CI > 0 vs all 5 rivals | GARCH-t 2.83, GJR 2.99, EGARCH 3.52, TimeGAN 4.91 | **win** (predictive TSTR trails GARCH/GJR) |
+| 10 | Mechanisms outside the vocabulary (opt-in `--oov`, zero pool, 874 fresh worlds) | **51 / 116 (44%)**, **0 / 51 wrong**, 3.0% noise, 2.0% unseen gen, 3/12 real-crypto ctl | LightGBM ~60% recall, 77% noise, 100% unseen gen | **mixed** (0% wrong, lower recall, 3/12 crypto ctl) |
+| 11 | Known scheduled releases (employment, FOMC, retail; 5 macro markets) | **4 / 5** NFP zero-calendar; **4 / 5** NFP & **4 / 5** FOMC with calendar (**0 / 15** placebos); Retail **0 / 5** | Event study with calendar: 4, 4, 2 of 5 | **mixed** (wins NFP & FOMC, misses Retail) |
+| 12 | Known clock-time volatility (London fix, London open, crypto quarter-hours) | ratio realized/predicted **0.99–1.02** (fix/open), **1.04–1.07** (QH) | — | **priced** |
+| 13 | Hidden forced seller (1,200 synthetic panels) | **8%** repricing false calls at default specificity (`0.81` online power, `18h` delay); **0.84** power at matched 19% repricing FA | Chi-square / LSTM 0.93 power, 100% repricing FA | **win** (Pareto-dominates v1.2) |
+| 14 | Dating a start or stop (3 fresh sets, 72 two-year break worlds, 36 controls) | **37 / 72 (51%)** within 10 days (starts 24/36, stops 13/36); **5 / 36** control false breaks | v1.2, PELT, BOCPD: 0 / 23 | **win** |
+| 15 | Cross-market recurrence & stability (20 real markets) | **4 of 7** explanations recur across 3–4 markets; **21 / 21 (100%)** stable in both halves | v1.2: 1 of 9 recurring | **win** |
 
-Full tables, exact numbers and the chart for every comparison: [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md).
+Full tables, confidence intervals, and caveats: [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md).
 
-### The three results that matter
+### The results that matter
 
 ![The real markets](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/02_real_markets.jpg)
 
-**Return forecast on real 5-minute data.** 15 markets: FX, gold, Nasdaq futures, the S&P 500 ETF and nine crypto
-perpetuals, 2010 to 2023. The score D is the log-score gain over a forecast that ignores time and history, in
-bits per bar (higher is better). The engine is best in 71 of 72 market-years; in the chart the thin bar is the
-best of GARCH-t, HAR and LightGBM, and the engine's lead has a 95% interval above zero on all 15 markets. On the
-bars around scheduled releases it is best in 61 of 72. It does **not** win on volatility (QLIKE score): 30 of 72.
+**Return and volatility forecasts on real 5-minute data.** Across 15 real markets (FX, gold, Nasdaq futures, SPY, and nine crypto perpetuals, 2010–2023), v1.3.0 wins return density (`D`) in **72 of 72** market-years (with 95% paired intervals above zero on all 15 markets) and flips volatility forecasting (`F`, QLIKE) from a v1.2 loss (`30 of 72`) to a decisive win (**69 of 72**, 15 of 15 full markets). All v1.3.0 return forecasts are strictly causal — fixing a contemporaneous order-flow leak present in v1.2 on flow-bearing markets. On extreme event bars alone (`E`), v1.3.0 trails LightGBM (`26 of 72` vs `44 of 72`).
 
 ![The deep rivals](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/03_deep_rivals.jpg)
 
-**Hourly US stocks against deep models.** 40 large caps, 2005 to 2015. The engine gives the best return
-forecast on all 40 stocks against a canonical LSTM and a TCN, with 95% intervals above zero on every stock, and
-10 of 10 one-year stocks against zero-shot TimesFM 2.5.
+**Hourly US stocks against deep models.** Across 40 large-cap US stocks (2005–2015, 435 stock-years), v1.3.0 beats a canonical LSTM and a TCN on **40 of 40** stocks in both return density (95% CI > 0 on every stock) and volatility (`40 of 40` full stocks; mean QLIKE `1.85` vs `3.15` TCN and `3.32` LSTM), and beats zero-shot TimesFM 2.5 on **10 of 10** stocks.
 
-**Discovery.** In two-year synthetic worlds with planted mechanisms the engine finds 18 of 66, against 6 for an
-event study and 7 for LASSO at the same false-claim rate. On 500 pure-noise worlds it reports nothing (95% upper
-bound 0.76%); on 1,060 noise worlds with a realistic background it reports a mechanism in 3.1%. On 64 fresh, sealed worlds it found 9 of 51 identifiable mechanisms (the previous version: 2), with
-no claim on the 12 worlds that had no mechanism.
+**Discovery, break dating, and zero-pool OOV.** On 72 two-year synthetic worlds, v1.3.0 recovers **18 of 66** planted mechanisms — nearly 3× Event Study (`6/66`) and LASSO (`7/66`, 123 false finds, 2/8 controls) — while cutting false accepts by more than 3× vs v1.2 (`3 of 49 = 6.1%` vs `10 of 50 = 20.0%`), keeping `0 of 8` controls, and unlocking state triggers (`2 of 12` here; `10 of 72` with `0 of 24` controls on two dedicated fresh state sets). On 1,000 fresh realistic-background noise worlds, the default engine makes false claims in just **3 of 1,000 (`0.30%`)**, down 10× from `3.1%` in v1.2. On 20 real markets it automatically finds the US Employment Report volatility spike (`FIRST_FRIDAY 08:15–08:25 NY`) on **4 of 5** macro streams with zero external calendar, finds **4** distinct mechanisms recurring across 3–4 independent markets, and holds `21 of 21` (`100%`) positive across both confirmation halves. On two-year break-dating worlds it dates **37 of 72 (`51%`)** starts and stops within 10 days (vs `0 of 23` in v1.2).
 
 ### Where it fails
 
-- **Outside its vocabulary** ([card 10](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/10_unknown_kinds.jpg)): with 12 mechanism types the engine
-  has no fixed program for, the default engine recovers 2 mechanisms. The opt-in out-of-vocabulary family finds
-  54 of 117 on fresh sealed worlds, against LightGBM 70 (paired McNemar p = 0.004) and the previous gate 61. The
-  loss is in mechanisms that act through order-flow persistence (meta-orders, queue depletion, volume
-  algorithms): inside one world they look like a background with more persistent flow. The previous gate and
-  LightGBM got their higher recall from thresholds calibrated on the benchmark's own generator; on noise from
-  other generators they claim a mechanism in 72-100% of worlds, v1.2 in 0-5%.
-- **Known scheduled releases** ([card 11](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/11_known_effects.jpg)): without a release calendar, and
-  without a volatility term for dated days, it found none of the release-day volatility jumps (employment,
-  retail sales, FOMC) on 5 streams; an event study that was given the calendar found 4, 2 and 4 of 5. Clock-time
-  volatility (London fix, London open, quarter-hours) is already part of its background model, so it is priced
-  rather than reported as a finding. A rerun with the calendar is pre-registered and not part of this release.
-- **Forced seller** ([card 12](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/12_forced_seller.jpg)): with alarms calibrated to 1% on panels
-  without a seller (3.3% achieved), it detects a strong hidden forced seller 80% of the time against 93% for
-  chi-square, but flags only 19% of ordinary repricing as a seller against 100% for chi-square. A specificity
-  setting moves it along a curve from almost no false calls to higher power.
-- **Break dating** ([card 13](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/13_dates_and_repeats.jpg)): no method dates starts or stops within 10
-  days (engine 0/23, PELT 0/23, BOCPD 0/23). The engine notices a program on 20 of 23 break worlds, but cannot
-  say when it began.
+- **Daily bars** ([card 04](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/04_bar_sizes.jpg)): intraday bar sizes (`5m`, `15m`, `60m`, `240m`, `1h US`) are all on par (`93–100%` of market-years won), but daily bars win `40 of 65` market-years (`10 of 15` markets with 95% CI > 0 against all rivals, `13 of 15` against LightGBM) and lose full-span density on EURGBP and EURUSD.
+- **Event-bar log score (`E`)** ([card 06](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/06_variance.jpg)): on real 5-minute data, LightGBM quantile regression still leads on extreme event bars (`44 of 72` vs `26 of 72`), and on hourly US stocks GARCH-t leads event-bar density (`298 of 395` stock-years).
+- **Retail Sales calendar discovery** ([card 11](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/11_known_effects.jpg)): given a release calendar, v1.3.0 finds US Employment (`4 of 5`) and FOMC (`4 of 5`) with `0 of 15` false alarms on shifted-date placebos, but finds `0 of 5` for Retail Sales because the dated family picks a single strongest calendar rule and First-Friday employment reports outscore Retail Sales on US-exposed markets.
+- **Outside its vocabulary (opt-in `--oov`)** ([card 10](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/10_unknown_kinds.jpg)): v1.3.0 replaces v1.2's 402-world reference pool and abstention gate with a self-calibrating residual shift null. On 874 fresh worlds it reaches `44.0%` recall (`51 of 116`) with **0% wrong outputs (`0 of 51`)**, `0 of 24` synthetic controls, `3.0%` on realistic noise, and `2.0%` on an unseen generator — but trails LightGBM (`~60%` recall, `77–100%` false claims) on persistent order-flow mechanisms, and triggered on `3 of 12` real-crypto background control slices (`0 of 12` volatility head, `3 of 12` return/flow heads).
+- **Hard state-triggered mechanisms** ([card 08](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/08_two_year_worlds.jpg)): v1.3.0 unlocks state triggers cleanly (`2 of 12` on the two-year benchmark vs `0 of 12` in v1.2, and `10 of 72` with `100%` precision and `0 of 24` controls across two dedicated fresh state sets), but still misses subtle/weak state rules.
+- **Synthetic generator TSTR predictive loss** ([card 09](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/09_synthetic_generator.jpg)): `MTEGenV3` ranks `#1` overall (`2.42` composite, 95% CI > 0 vs all 5 rivals) with the lowest discriminator, kurtosis, tail-index, and leverage errors, but its train-on-synthetic/test-on-real (TSTR) one-step GRU loss (`0.0100`) still trails plain GARCH-t (`0.0023`) and GJR-GARCH (`0.0025`).
 
 ## Install
 
@@ -114,228 +89,150 @@ pipx install market-theory-engine         # CLI only, in its own isolated enviro
 uv pip install market-theory-engine       # with uv
 ```
 
-Latest development version, or a local clone for development:
+From source or for development:
 
 ```bash
-pip install "git+https://github.com/MomenAhmed05/market-theory-engine"
 git clone https://github.com/MomenAhmed05/market-theory-engine && cd market-theory-engine
 pip install -e ".[dev]"
 ```
 
-There is no npm package: the engine runs on NumPy, SciPy and Numba, so it needs Python 3.10 or newer.
-Dependencies (installed automatically): numpy, pandas, scipy, pyarrow, numba, lightgbm, matplotlib (for the
-verdict card). Numba compiles a few small functions on first use, which takes a few seconds once.
+Requires Python 3.10+. Core dependencies (installed automatically): `numpy`, `pandas` (2.x or 3.x), `scipy`, `pyarrow`, `numba`, `lightgbm`, `matplotlib`. Numba compiles a few numerical kernels on first use (takes a few seconds once).
 
-For the MCP server (use the engine from Claude, Cursor or another AI assistant), add the `mcp` extra:
+For the MCP server (use MTE from AI assistants):
 
 ```bash
 pip install "market-theory-engine[mcp]"
 ```
 
-Check the install:
+Verify:
 
 ```bash
-mte --version
+mte --version    # 1.3.0
 ```
 
 ## Quick start
 
 ### One command: `mte check`
 
-`mte check` downloads 5-minute bars from the Binance public data archive (free, no key; Binance's own data terms
-apply), runs the scan and the forecast, prints each passed pattern as a plain-English sentence and saves a JSON
-result and a verdict card (PNG) to share.
+`mte check` downloads 5-minute bars from the Binance public data archive (free, no API key; Binance's data terms apply) or reads your own `.parquet` / `.csv` file, runs the scan and past-only forecast, prints plain-English verdicts, and writes JSON, a PNG verdict card, and optional Markdown/HTML reports.
 
 ```bash
-mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # USD-M perpetual, a fixed window
-mte check ETHUSDT --market spot --days 120                # the most recent 120 days of spot data
-mte check my_bars.parquet                                 # your own data (columns: see Input data below)
+mte check BTCUSDT --start 2022-10-01 --end 2023-01-01
+mte check ETHUSDT --market spot --days 120
+mte check my_bars.parquet --date --report
+mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 ```
 
-The first command prints (real output, 1.2.3, about one minute on one core):
-
-```text
-Market Theory Engine 1.2.3 - BTCUSDT_um_2022-10-01_2023-01-01
-window: 2022-10-01 00:00:00+00:00 .. 2022-12-31 23:55:00+00:00  (92 days, 26,496 bars)
-search on the first two thirds, check on the unseen last third (from 2022-12-01 00:00:00+00:00)
-
-NOT SHOWN: no pattern in the engine's vocabulary passed in this window.
-  (That is not proof of no pattern: the engine misses many; see 'Where it fails' in the README.)
-
-forecast: 20,736 bars, mean sigma 7.2 bp, median dof 4.8 (past-only Student-t)
-```
-
-**PASSED** means: unlikely to be chance in this window, and it held on the unseen last third. It does not mean the
-pattern will continue. **NOT SHOWN** means nothing in the engine's vocabulary passed; it is not proof that no
-pattern exists. Symbol mode uses 180 days unless you give `--start` or `--days`; a check takes about 1 minute for
-3 months and longer for longer windows, or when a pattern passes (its null tests then run in full). Results go to
-`mte_check_out/` (`-o` to change, `--no-card` to skip the PNG). Stocks, FX and other markets: pass your own file.
-
-### From an AI assistant (MCP)
-
-With the `mcp` extra installed, `mte-mcp` is a Model Context Protocol server with four tools: `mte_check`,
-`mte_check_file`, `mte_forecast` and `mte_scorecard` (the published numbers, with the losses). An assistant or
-agent can then make a pattern pass a fair test before it acts on it.
-
-```bash
-claude mcp add mte -- mte-mcp                                   # Claude Code
-```
-
-Claude Desktop, Cursor and other MCP clients: add `{"mcpServers": {"mte": {"command": "mte-mcp"}}}` to the
-client's MCP configuration.
+**PASSED** means unlikely to be chance in this window and held on the unseen last third — not that the pattern will continue. **NOT SHOWN** means nothing in the engine's vocabulary passed — not proof that no pattern exists.
 
 ### Python
 
 ```python
 import market_theory_engine as mte
 
-# Discover mechanisms in the most recent 730 days of bars
+# 1. Past-only Student-t density & multi-step variance forecast
+fc = mte.forecast("bars.parquet", horizons=(12, 288))
+print(fc.head())  # ts, mu_bp, sigma_bp, dof, var_bp2, var_12_bp2, var_288_bp2
+
+# 2. Discover mechanisms in the most recent 730 days
 findings = mte.scan("bars.parquet")
 for item in findings["accepted"]:
     print(item["family"], "-", mte.describe(item))
 
-# Per-bar conditional Student-t density forecast
-fc = mte.forecast("bars.parquet")
-print(fc.head())
-#   ts (UTC)   mu_bp   sigma_bp   dof   var_bp2
+# 3. Date when a mechanism started, stopped, or burst (segment-selective optional)
+breaks = mte.date("bars.parquet", findings=findings, segment_selective=True)
+
+# 4. Detect a hidden multi-day forced seller in a cross-sectional return panel
+panel_res = mte.scan_panel(panel_returns, max_days=4, hours_per_day=6, reversion_filter=True)
+
+# 5. Fit and simulate realistic synthetic market bars
+gen = mte.MTEGenV3().fit("bars.parquet")
+synthetic = gen.sample(n_bars=20_000, seed=42)
 ```
 
-The same from the command line:
+### Command-line subcommands
 
 ```bash
-mte scan bars.parquet                 # prints a summary; writes bars_findings.json
-mte forecast bars.parquet             # writes bars_forecast.parquet
-mte scan bars.parquet --oov           # also run the opt-in out-of-vocabulary family (background-matched gate)
-mte scan bars.parquet --days 500 -o out.json
+mte check BTCUSDT --start 2022-10-01 --end 2023-01-01 --report
+mte scan bars.parquet --oov --days 730 -o findings.json
+mte forecast bars.parquet --horizons 12,288 -o forecast.parquet
+mte date bars.parquet --segment-selective -o breaks.json
+mte panel residuals.npy --max-days 4 -o panel.json
+mte generate bars.parquet --n-bars 20000 --seed 42 -o synthetic.parquet
 ```
 
-`scan` returns a dict. The main keys: `accepted` (the confirmed programs; print them with `describe()`),
-`families` (what each family searched and decided), `S2_confirm` (the confirmation log), `B_star` (the chosen
-background model per factor), `search_end` (where the search part ends), `world_meta` (data span, bar count, bar
-size) and `finding` (a one-line summary). `forecast` returns a DataFrame with one row per bar that has a
-forecast: `ts`, `mu_bp` (location), `sigma_bp` (Student-t scale), `dof` (degrees of freedom) and `var_bp2`
-(variance); returns are in basis points.
+### From an AI assistant (MCP)
 
-`scan` keeps the most recent `days` calendar days (default 730, the design span; at least 60 are needed). It
-searches the first two thirds of that window and re-tests every candidate on the last third. A two-year 5-minute
-series takes minutes on one CPU core; it takes longer when a candidate is close to significance, because its
-null test then runs in full.
+With `market-theory-engine[mcp]` installed, `mte-mcp` exposes six tools: `mte_check`, `mte_check_file`, `mte_forecast`, `mte_date_file`, `mte_panel_file`, and `mte_scorecard`.
+
+```json
+{"mcpServers": {"mte": {"command": "mte-mcp"}}}
+```
+
+### Real vs tradeable (off by default)
+
+A statistical pass does not guarantee a pattern clears trading costs. `mte.tradeable()` (or `mte check --cost-bp X --holdout-days H`) scores net basis points per firing **strictly on fresh holdout bars** after the scan window ends (`holdout_from > result["world_meta"]["end"]`). Without a fresh holdout, the verdict is always `NOT ASSESSED` (with same-window numbers stored only under `same_window`), preventing selection bias on the confirmation third. Supports flat or per-bar cost schedules, `fill="open"` (to test opening-gap effects), `force_offset`, and bootstrap or Student-t confidence intervals.
 
 ### Input data
 
-A pandas DataFrame, or a parquet or CSV file, with one row per bar:
+A pandas DataFrame, `.parquet`, or `.csv` file with one row per bar:
 
-| column | required | meaning |
+| Column | Required | Meaning |
 |--------|----------|---------|
-| `ts` | yes | bar start time in UTC, on a 5-minute mark (also accepted: `timestamp`, `time`, `datetime`, `date`) |
-| `close` | yes | last price of the bar |
-| `ret` | no | simple return from the previous bar's close, as a fraction; computed from `close` if missing |
-| `flow` | no | signed order flow, for example `(2 * taker_buy_volume - volume) / volume`; without it the engine uses a returns-only background and skips the two flow families |
-| `volume` | no | traded volume; used only by the opt-in out-of-vocabulary family |
-| `oi` | no | open interest; used only by the opt-in out-of-vocabulary family |
-| `caldays` | no | 0/1 flag per bar that marks your own calendar dates (for example release days) for the DATED family |
+| `ts` | yes | bar start timestamp in UTC on a 5-minute mark (aliases: `timestamp`, `time`, `datetime`, `date`) |
+| `close` | yes | bar closing price |
+| `ret` | no | simple return as a fraction; computed from `close` if omitted |
+| `flow` | no | signed order flow (e.g. `(2 * taker_buy_vol - vol) / vol`); omitted -> returns-only mode |
+| `open`, `high`, `low` | no | optional OHLC; enables causal Parkinson range volatility innovation when chosen by MDL |
+| `volume`, `oi` | no | optional volume and open interest (used by the opt-in out-of-vocabulary family) |
+| `caldays` | no | optional 0/1 flag marking custom scheduled event days (e.g. FOMC, earnings) for `DATED` |
 
-**Bar size.** 5-minute bars are recommended: the discovery benchmarks, the clock programs and the out-of-vocabulary
-family are built for them (that family makes no claim on other bar sizes). Bars that are a multiple of 5 minutes
-also work (15 minutes, 1 hour, 4 hours, 1 day): the forecast was on par with 5-minute bars from 15 to 240 minutes
-and clearly weaker on daily bars (card 4). Finer bars, such as 1-minute bars, must be resampled to 5 minutes first;
-the engine refuses them with a message, and also refuses timestamps that are not on 5-minute marks. Missing bars
-are fine: a return is used only when the previous bar exists.
+Bars must be 5 minutes or a multiple of 5 minutes (`5m`, `15m`, `60m`, `240m`, `1d`) with at least 60 calendar days of history. Missing bars are handled natively without imputation.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A["Your bars: ts, close; optional flow, volume, oi, caldays"] --> B["Time grid: complete UTC days on a 5-minute grid, monthly blocks"]
-    B --> C["Background model B*: shortest code among 6 candidates, for returns and for flow"]
-    C --> H["forecast(): Student-t location, scale and tails for every bar"]
-    C --> D["Search the first 2/3: clock, flow-at-clock, signed clock, clock-return, cycle, state and dated programs"]
-    D --> E["Null tests: rerun the search on shifted or rotated copies of the same data"]
-    E --> F["Confirm on the last 1/3: gain above zero, null test passed, gain above zero in both halves"]
-    F --> G["Drop duplicates, report accepted programs; describe() prints each one"]
-    C -.->|"scan(oov=True)"| O["Out-of-vocabulary family: LightGBM proposals, background-matched gate"]
+    A["Input bars: ts, close; optional open/high/low, flow, volume, oi, caldays"] --> B["In-memory canonical grid (UTC epoch seconds, monthly blocks; native daily grid)"]
+    B --> C["Causal baseline ladder B*: shortest prequential code across B1MT, B1MG, and 2-component asymmetric B2C x UTC/NY/LON"]
+    C --> H["forecast(): past-only Student-t density + empirical-Bayes winsorized multi-step variance"]
+    C -.->|"MTEGenV3"| S["Synthetic market generator: calibrated asymmetric volatility, tails & seasonality"]
+    C --> D["Search first 2/3: CLOCK-LOC, CLOCK-FLOC (harmonic-detrended), CLOCK-RET, PERIODIC, STATE-X, DATED (LOC+VOL)"]
+    D --> E["Sequential null calibration on shifted / rotated copies (holiday-safe shifts, exact GPD fallback)"]
+    E --> F["Confirm on unseen last 1/3: positive gain, null pass, positive in both halves, dedupe >50% overlap"]
+    F --> G["Accepted readable programs -> date() break dating & fresh-holdout tradeable()"]
+    C -.->|"scan(oov=True)"| O["Self-calibrating OOV family: 4-head LightGBM on residualized features + shift null (zero external pool)"]
     O -.-> G
+    P["Cross-sectional return panel (days x hours x assets)"] --> Q["scan_panel(): Bayesian multi-day unwind vs shock + LOO-direction reversion filter"]
 ```
 
-1. **Time grid.** The bars are placed on a 5-minute UTC grid of complete days (an incomplete last day is dropped).
-   Coarser bars sit on their own slots, and a return counts only when the previous bar is exactly one bar
-   earlier, so gaps never create returns. Calendar months are the blocks: every parameter used in a month is
-   fitted on earlier months only. The first 20 days are warm-up and are not scored.
-2. **Background model (B\*).** Order flow and returns are modelled as two "factors": flow first, then the return
-   given the same bar's flow. For each factor there are two candidate models, `B1MT` and `B1MTL`. Both have a
-   robust (Huber) location equation on past returns and flow (recent lags and averages over 1 hour to 7 days), a
-   volatility profile by time of day and day type (weekday, Saturday, Sunday), a score-driven Student-t GARCH
-   volatility and Student-t tails; `B1MTL` adds longer return averages. Each is fitted with its time-of-day
-   profile in UTC, New York or London local time (daylight saving included), so there are 6 candidates. The one
-   that encodes the data in the fewest bits, using past-only predictions, is `B*`. Its standardised residual
-   (what `B*` cannot explain) is what the search looks at. Without a `flow` column only the return factor is
-   modelled, without flow terms.
-3. **Program families.** Each family is a small typed grammar of readable programs:
-   - `CLOCK-LOC`: at a fixed time of day, on all days or on a set of weekdays, the price moves up or down,
-     reverses, or its volatility changes for the next 1 to 6 bars.
-   - `CLOCK-FLOC`: the same, on order flow.
-   - `CLOCK-SIGNED`: at a fixed time, the price keeps moving in the direction of that window's opening flow or
-     return.
-   - `CLOCK-RET`: at a fixed time, flow or price follow the sign of the trailing 6-hour or 1-day return.
-   - `PERIODIC`: a cycle of 1 to 48 hours that is not a fraction of a day.
-   - `STATE-X`: when a past-only state crosses a threshold, the next bars change. States: the trailing return
-     over 1, 3 or 6 hours or 1, 3 or 5 days, a new 1-day high or low, moving averages of flow, the distance to a
-     round price level, the volatility regime, and the previous bar's flow or return shock.
-   - `DATED`: an effect at a clock time on named dates (first Friday or last business day of the month, or your
-     own `caldays` flag).
-   - `FLOW-STATE`: thresholds on drawdown, accumulated flow or realised volatility. It is searched, but it has no
-     confirmation test yet, so `scan` never reports it.
-4. **Scoring.** A program's score is the number of bits it saves over `B*`, minus a structure charge of
-   1 + log2(number of programs in its family): a family with more possible programs must save more. A fast
-   approximation scores every program, and the best ones are refitted exactly with past-only coefficients.
-5. **Null tests.** Each family is re-run on copies of the same data in which its link is broken but everything
-   else is kept: clock and signed-clock families with the time of day rotated within each day; cycles on rotated
-   residuals; state and clock-return programs with their trigger series shifted by 7 to 60 whole days; dated
-   programs with the date set moved by 7 to 60 days. Because the whole search is re-run each time, the luck of
-   searching many programs is priced in. The overall level is 1% per series, split equally over the families,
-   and the null draws stop early once a candidate clearly cannot pass.
-6. **Confirmation.** The search uses only the first two thirds of the window. Each candidate is then re-tested
-   on the last third: its gain there must be above zero, its null test there must pass at 1% divided by the
-   number of candidates, and its gain must be above zero in both halves of that third. `CLOCK-SIGNED` is the one
-   exception: it is searched on the whole window with its own null test, and must then also be above zero in
-   both halves of the last third. Of two programs whose episodes overlap by more than half, only the stronger is
-   kept.
-7. **Forecast.** `forecast()` returns `B*`'s Student-t distribution for every bar: location, scale and degrees
-   of freedom (returns in basis points). Each bar's forecast uses earlier bars only.
-8. **Out-of-vocabulary family (opt-in).** For mechanisms the grammar cannot express. Three LightGBM models
-   predict the next return, its size and the next flow from 56 generic features (fitted on the first two thirds
-   of the window). The bars where a model predicts most extremely are turned into one readable rule (a feature
-   above or below a threshold, then an effect for 1 to 24 bars). The gate asks whether this series is more
-   predictable than pure-noise series with the same background properties (volatility clustering, leverage,
-   volume and flow links, flow persistence, intraday profile): it takes the 25 most similar of 402 noise series
-   from three generators and sets a 5% threshold from them. It makes no claim when the background is unlike
-   all of them, or when the bars are not 5-minute bars. Programs that repeat a frozen program are dropped.
+1. **In-memory time grid.** Intraday bars (`5m`, `15m`, `60m`, `240m`) sit on an in-memory UTC grid of complete days with daylight-saving-aware `UTC`, `New York`, and `London` time-of-day bins; daily bars stay on their native bar index. Every parameter used in month `b` is fitted strictly on earlier months `< b`.
+2. **Causal baseline model (`B*`).** For returns (and signed order flow when provided), a ladder of past-only Student-t models (`B1MT`, `B1MG`, two-component asymmetric `B2C`/`B2CL`, plus optional causal Parkinson OHLC range innovation) is fitted across `UTC`/`NY`/`LON` seasonality profiles. Return forecasts **never** use contemporaneous same-bar flow. The shortest prequential code is selected as `B*`, and `forecast()` pairs its Student-t density with an empirical-Bayes winsorized multi-step variance forecast.
+3. **Program families.** Each family searches a typed grammar of readable rules on `B*` residuals:
+   - `CLOCK-LOC` / `CLOCK-FLOC`: fixed clock times on returns or Fourier-detrended order flow (all days or weekday/calendar masks).
+   - `CLOCK-RET`: clock slot conditioned on the sign of the trailing return.
+   - `PERIODIC`: non-diurnal cycles from 1 to 48 hours (excluding exact day divisors and diurnal aliases).
+   - `STATE-X`: past-only state thresholds (trailing returns, 1-day highs/lows, flow EMAs, round levels, volatility regimes, lagged shocks) screened with HAC variance and flow/volatility rivals.
+   - `DATED`: return location **or volatility (`VOL`)** on `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` event flags.
+4. **Sequential null calibration.** Every family re-runs its full search on shifted or rotated copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for confirmation) at `alpha = 0.01` split across families, with exact fallback when tail fits are heavy-tailed.
+5. **Two-stage confirmation & deduplication.** Candidates found on the first two thirds are re-tested on the unseen last third and kept only if their gain is positive, their confirmation null passes, and their gain stays positive in **both halves** of the last third. Programs overlapping by more than 50% of episodes are deduplicated.
+6. **Self-calibrating out-of-vocabulary family (`scan(..., oov=True)`).** Opt-in 4-head LightGBM proposer on residualized features, distilled into multi-block threshold rules and tested on the unseen last third with an in-sample shift null — requiring **zero external reference pool and zero abstention**.
+7. **Break dating, panel unwinds, and synthesis.** `date()` runs segment-selective scanning plus autocorrelation-safe block-permutation CUSUM to date starts, stops, and bursts with 90% CIs; `scan_panel(reversion_filter=True)` pairs Bayesian multi-day unwind detection with a leave-one-out reversion classifier to reject permanent repricing; `MTEGenV3` simulates calibrated synthetic paths from the fitted asymmetric volatility and seasonality model.
 
-More detail on the modules and the math: [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md).
+Full architectural details and module map: [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md).
 
 ## Documentation
 
-- [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md): all 15 comparisons with exact numbers, definitions and links to
-  the 14 chart cards.
-- [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md): pipeline, program grammar, null tests, module map.
-- [`docs/REPRODUCE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md): four checks anyone can run on the engine.
-- [`docs/figures/`](https://github.com/MomenAhmed05/market-theory-engine/tree/main/docs/figures): the 14 benchmark cards (JPEG).
-- [`examples/quickstart.py`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/examples/quickstart.py): a self-contained example on generated 5-minute bars.
+- [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md): all 15 comparisons with exact tables, confidence intervals, and caveats.
+- [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md): baseline models, discovery families, null calibration, break dating, panel detector, and synthetic generator.
+- [`docs/REPRODUCE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md): self-contained checks anyone can run locally.
+- [`docs/figures/`](https://github.com/MomenAhmed05/market-theory-engine/tree/main/docs/figures): all 14 benchmark cards and the hero card.
+- [`examples/quickstart.py`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/examples/quickstart.py): runnable example covering forecasting, scanning, and break dating.
 
 ## Contributing
 
-Issues and pull requests are welcome. Use `ruff` for style (`ruff check .`) and run the tests with `pytest`.
-The engine is deterministic given the same input data; include the data span and `--days` with any report.
-
-## Changelog
-
-- **1.2.3**: `mte check` (one command from a Binance symbol or your own file to plain-English verdicts and a
-  verdict card) and an MCP server (`mte-mcp`, extra `[mcp]`). The engine code is unchanged, so every benchmark
-  number above still applies.
-- **1.2.2**: fix for a confirm-stage error (`KeyError 'ABSF1'`); realistic-background noise result added.
-- **1.2.1**: returns-only data works; input checks for bar size; scan uses the whole window.
+Issues and pull requests are welcome. Run `ruff check src tests` and `pytest` before submitting.
 
 ## License
 
-MIT. See [LICENSE](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE). This software is research code and is provided "as is", without warranty of any
-kind, including any warranty of fitness for trading.
+MIT. See [LICENSE](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE). Research software provided "as is", without warranty of any kind, including fitness for trading.

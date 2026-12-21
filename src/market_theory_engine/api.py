@@ -1,280 +1,242 @@
-"""Public API of the market theory engine.
-
-Two entry points:
-
-    scan(data, days=730)      discover mechanisms in a 5-minute market table -> findings dict
-    forecast(data, days=730)  per-bar conditional Student-t density forecast -> DataFrame
-
-``data`` is a pandas DataFrame or a path to a .parquet / .csv file with columns:
-
-    ts, close, ret, flow, volume, oi
-
-``ts`` and ``close`` are required. ``ret`` (simple return, fraction) is derived from ``close`` when absent.
-``flow`` (signed order flow), ``volume`` and ``oi`` (open interest) are optional and treated as missing when
-absent. Timestamps are UTC, one row per 5-minute bar; missing bars are allowed.
-"""
+"""Public API for Market Theory Engine v1.3 (in-memory, zero globals, pandas 2/3 proof)."""
 from __future__ import annotations
 
-import pathlib
-import tempfile
+from collections import OrderedDict
+import math
 
 import numpy as np
 import pandas as pd
 
-from ._engine import pipeline, search_confirm, worlds
+from .baseline import ladder as _ladder
+from .config import DEFAULT_DAYS, EngineConfig, MIN_DAYS
+from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.2.3"
+__version__ = "1.3.0"
+__all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
-DEFAULT_DAYS = 730          # the engine's design span: the most recent 2 years of bars
-MIN_DAYS = 60               # below this there is too little history for the prequential fits
-
-# Configuration of the engine build (identical to the settings of every headline result).
-_ENGINE_CONFIG = {
-    "auto": "clock",
-    "bstar_force": "B1MT|B1MTL@zones",
-    "cond": True,
-    "cond_set": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
-                 "MonThu", "TueThu", "MonFri", "Wkday", "GOTOBI"],
-    "cross_max_q": 0.02,
-    "cs_zones": ["UTC", "NY", "LON"],
-    "families": ["CLOCK-LOC", "CLOCK-FLOC", "FLOW-STATE", "PERIODIC", "STATE-X", "CLOCK-RET", "DATED"],
-    "flow_min_hist_days": 20,
-    "hier_prior": {
-        "corpus": {
-            "doc": {"DAILY": [6, 6], "WEEKDAY": [1, 4], "WKSUBSET": [5, 2]},
-            "n_ref": 2304,
-            "target": {"f": 7, "r": 17},
-            "type": {"DAILY": 12, "WEEKDAY": 5, "WKSUBSET": 7},
-        },
-        "corpus_file": "corpus.json",
-        "path": "documented_schedules.json",
-    },
-    "info_rival": False,
-    "n_rot": 600,
-    "own_vol_background": True,
-    "prior_n0": 30.0,
-    "reach_fix": True,
-    "select_exact": True,
-    "state_null": "perworld",
-    "statex_absflow": True,
-    "statex_clockfund": ["TRET_288", "ZF1", "EMAF_48"],
-    "statex_exact_in_null": True,
-    "statex_exclude": ["SHOCK"],
-    "statex_levels": [0.05, 0.01, 0.001],
-    "statex_shock_states": True,
-    "statex_short_states": True,
-    "statex_wposts": [3, 6, 12, 24, 72],
-    "tail_gpd_clock": {"frac": 0.1, "n0": 400},
-    "vol_rival": True,
-    "oov": False,                    # opt-in propose-distill-verify family; gated on held-out data, see scan()
-}
-
-_TS_NAMES = ("ts", "timestamp", "time", "datetime", "date")
+# Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly
+# JSON-serializable while api.date() avoids refitting the baseline ladder (~0.2s vs ~6s).
+_GRIDS_CACHE: OrderedDict[tuple, dict] = OrderedDict()
+_GRIDS_CACHE_MAX = 4
 
 
-def _read_any(data):
-    """Read a DataFrame or a .parquet/.csv path. Returns (DataFrame, name)."""
-    if isinstance(data, pd.DataFrame):
-        return data.copy(), "data"
-    path = pathlib.Path(data)
-    if not path.exists():
-        raise FileNotFoundError(f"data file not found: {path}")
-    suffix = path.suffix.lower()
-    if suffix in (".parquet", ".pq"):
-        return pd.read_parquet(path), path.stem
-    if suffix in (".csv", ".tsv", ".txt"):
-        sep = "\t" if suffix == ".tsv" else ","
-        return pd.read_csv(path, sep=sep), path.stem
-    raise ValueError(f"unsupported data file type: {suffix} (use .parquet or .csv)")
+def _cache_key(res: dict) -> tuple:
+    meta = res.get("world_meta") or {}
+    bs = tuple(sorted((res.get("B_star") or {}).items()))
+    return (id(res), str(meta.get("end", "")), bs)
 
 
-def prepare(data, days=DEFAULT_DAYS):
-    """Validate and standardise a market table into the world schema.
+def _store_grids(res: dict, grids: dict) -> None:
+    key = _cache_key(res)
+    _GRIDS_CACHE[key] = grids
+    _GRIDS_CACHE.move_to_end(key)
+    while len(_GRIDS_CACHE) > _GRIDS_CACHE_MAX:
+        _GRIDS_CACHE.popitem(last=False)
 
-    Returns (frame, meta). ``frame`` has columns ts (UTC), close, ret, flow, volume, oi plus any cal_* columns
-    found in the input, restricted to the most recent ``days`` calendar days.
+
+def _lookup_grids(res: dict, n_bars: int) -> dict | None:
+    key = _cache_key(res)
+    g = _GRIDS_CACHE.get(key)
+    if g is not None and isinstance(g, dict) and "r" in g and int(g["r"]["z"].size) == int(n_bars):
+        _GRIDS_CACHE.move_to_end(key)
+        return g
+    return None
+
+
+def _jsonable(x):
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return _jsonable(x.tolist())
+    if isinstance(x, np.bool_):
+        return bool(x)
+    if isinstance(x, np.integer):
+        return int(x)
+    if isinstance(x, np.floating):
+        v = float(x)
+        return v if math.isfinite(v) else None
+    return x
+
+
+def prepare(data, days: int | None = DEFAULT_DAYS) -> tuple[pd.DataFrame, dict]:
+    """Validate and standardize a market table into the canonical UTC schema."""
+    return prepare_frame(data, days=days)
+
+
+def forecast(
+    data,
+    days: int | None = DEFAULT_DAYS,
+    horizons: tuple[int, ...] = (),
+    config: EngineConfig | None = None,
+    return_meta: bool = False,
+):
+    """Per-bar strictly causal Student-t density & multi-step variance forecast.
+
+    Zero temporary parquet round-trips. Works identically on pandas 2.3 (ns) and pandas 3.1 (us)
+    and across 5m / 15m / 60m / 240m / 1d bar sizes.
     """
-    df, name = _read_any(data)
-    if df.empty:
-        raise ValueError("data is empty")
-    cols = {str(c).strip().lower(): c for c in df.columns}
-    ts_c = next((cols[k] for k in _TS_NAMES if k in cols), None)
-    close_c = cols.get("close")
-    ret_c = cols.get("ret")
-    if ts_c is None:
-        raise ValueError("data needs a timestamp column: ts (or timestamp/time/datetime/date)")
-    if close_c is None and ret_c is None:
-        raise ValueError("data needs a close column (or a ret column)")
-    ts = pd.to_datetime(df[ts_c], utc=True, errors="coerce")
-    if ts.isna().any():
-        raise ValueError("timestamps contain missing or unreadable values; expected UTC timestamps")
-    work = pd.DataFrame({"ts": ts.to_numpy()})
-    work["close"] = (pd.to_numeric(df[close_c], errors="coerce").astype(float).to_numpy()
-                     if close_c is not None else np.nan)
-    has_ret = ret_c is not None
-    if has_ret:
-        work["ret"] = pd.to_numeric(df[ret_c], errors="coerce").astype(float).to_numpy()
-    for key in ("flow", "volume", "oi"):
-        c = cols.get(key)
-        work[key] = (pd.to_numeric(df[c], errors="coerce").astype(float).to_numpy()
-                     if c is not None else np.nan)
-    for c in df.columns:
-        lc = str(c).strip().lower()
-        if (lc.startswith("cal_") or lc == "caldays") and lc not in work.columns:
-            work[lc] = pd.to_numeric(df[c], errors="coerce").astype(float).to_numpy()
-    work = work.sort_values("ts").drop_duplicates("ts", keep="last").reset_index(drop=True)
-    # the engine works on a 5-minute UTC time grid: native bars of 5 minutes or a multiple of it (15 min, 1 h, 4 h,
-    # 1 day) sit on their own grid slots; finer or off-grid bars would be dropped silently, so they are refused
-    bar_min = (float(work["ts"].diff().dt.total_seconds().median()) / 60.0) if len(work) > 2 else 5.0
-    if bar_min < 5.0 - 1e-9:
-        raise ValueError(f"bars are {bar_min:g} minutes apart; the engine needs 5-minute bars or coarser "
-                         "(resample first, e.g. df.resample('5min', on='ts').agg(...))")
-    if abs(bar_min / 5.0 - round(bar_min / 5.0)) > 1e-6:
-        raise ValueError(f"bar spacing {bar_min:g} minutes is not a multiple of 5 minutes")
-    off = (work["ts"].dt.second != 0) | (work["ts"].dt.minute % 5 != 0)
-    if off.any():
-        raise ValueError(f"{int(off.sum())} timestamps are not on a 5-minute mark (e.g. {work['ts'][off].iloc[0]}); "
-                         "use bar start times on :00, :05, ... (floor them with ts.dt.floor('5min'))")
-    if not has_ret:
-        work["ret"] = work["close"].pct_change(fill_method=None)
-    last_day = work["ts"].max().tz_convert("UTC").normalize()
-    start = last_day - pd.Timedelta(days=int(days) - 1)
-    work = work.loc[work["ts"] >= start].reset_index(drop=True)
-    n_days = int(work["ts"].dt.tz_convert("UTC").dt.normalize().nunique())
-    if n_days < MIN_DAYS:
-        raise ValueError(f"only {n_days} days of data in the window; the engine needs at least {MIN_DAYS} days "
-                         f"(use more history or a larger days=)")
-    base = ["ts", "close", "ret", "flow", "volume", "oi"]
-    work = work[base + [c for c in work.columns if c not in base]]
-    meta = {
-        "world": name,
-        "start": str(work["ts"].min()),
-        "end": str(work["ts"].max()),
-        "n_bars": int(len(work)),
-        "bar_minutes": round(bar_min, 3),
-        "days": int(days),
-    }
-    return work, meta
-
-
-def _write_world(frame, directory, name):
-    path = pathlib.Path(directory) / f"{name}.parquet"
-    frame.to_parquet(path, index=False)
-    return str(path)
-
-
-def scan(data, days=DEFAULT_DAYS, families=None, oov=None):
-    """Discover mechanisms in a 5-minute market table.
-
-    The frozen families search the first two thirds of the window and every candidate is confirmed on
-    the last third (a gain must be positive and its null test must pass).
-
-    Out-of-vocabulary family (opt-in, ``oov=True``): gradient-boosted proposer heads on a generic feature matrix
-    run on the complete supplied window (fit first two thirds, score last third); a head's extreme prediction
-    bars are distilled into one readable feature-tail program. Gate (v1.2, background-matched): the world's
-    background properties (volatility clustering, leverage, volume- and flow-volatility links, flow persistence,
-    intraday profile, tails; daily medians) select its 25 nearest pure-background control worlds from a pool of
-    three generators (data/oov_gate_v12.json); a head passes only if its statistic exceeds what such
-    backgrounds produce (normalised conformal threshold, 5% per world). A world whose background lies outside
-    the pool's span gets no OOV claim (``families['OOV']['heads'][h]['abstained']``). OOV programs that
-    duplicate a frozen program (> 50% episode overlap) are dropped. ``oov_gate_mode='fixed'`` in the engine
-    config reproduces the v1.1 fixed-threshold gate. Benchmark numbers: BENCHMARKS.md.
-
-    Returns the findings dict (JSON-serialisable): ``accepted`` lists the confirmed programs, ``families`` the
-    per-family records, ``S2_confirm`` the confirmation log, ``baseline`` the selected baseline member.
-    ``families`` optionally restricts the frozen families to a subset (e.g. ``[]`` to run the OOV family alone
-    with ``oov=True``).
-    """
-    frame, meta = prepare(data, days=days)
-    with tempfile.TemporaryDirectory(prefix="mte_scan_") as root:
-        world_path = _write_world(frame, root, meta["world"])
-        work = pathlib.Path(root) / "work"
-        work.mkdir(parents=True)
-        # the WHOLE window is used: s2_search_confirm searches its first two thirds and confirms on the last third
-        # (the benchmark harness, not this API, holds a later test period out)
-        ptr = world_path
-        pcfg = dict(pipeline.CFG, **_ENGINE_CONFIG)
-        if families is not None:
-            pcfg["families"] = list(families)
-        if oov is not None:
-            pcfg["oov"] = bool(oov)
-        res, s2 = search_confirm.s2_search_confirm(ptr, dict(pcfg, oov_stage="scan"), str(work))
-        res = dict(res)
-        if pcfg.get("oov"):
-            from ._engine import family_oov
-            s_full, g_full = worlds._full(world_path, res["B_star"])
-            oov = family_oov.oov_family(s_full, g_full, pcfg)
-            acc = list(res.get("accepted", []))
-            # an OOV program whose episodes lie > 50 % inside a frozen program's episodes, or inside a stronger OOV
-            # program's, is a second description of the same structure: dropped (the frozen families' own rule)
-            eps = []
-            for x in acc:
-                E = search_confirm._episodes(s_full, g_full, x)
-                if E is not None and E.size:
-                    eps.append((x["family"], E))
-            kept, dedupe = [], []
-            for x in sorted(oov.get("accepted_list", []), key=lambda v: -float(v["G_search"])):
-                E = np.asarray(family_oov.episode_bars(s_full, x["program"]), np.int64)
-                ov, by = 0.0, None
-                for fam, e in eps:
-                    o = float(np.isin(E, e).mean()) if E.size else 0.0
-                    if o > ov:
-                        ov, by = o, fam
-                dedupe.append({"program": x["program"], "overlap": ov, "with": by, "dropped": ov > 0.5})
-                if ov <= 0.5:
-                    kept.append(x)
-                    eps.append(("OOV", E))
-            oov["dedupe"] = dedupe
-            fams = dict(res.get("families") or {})
-            fams["OOV"] = oov
-            res["families"] = fams
-            for x in kept:
-                acc.append({"family": "OOV", "program": x["program"], "G": x["G_search"], "p": None})
-            res["accepted"] = acc
-            res["finding"] = "nothing found" if not acc else f"{len(acc)} accepted program(s)"
-    res["S2_confirm"] = s2
-    res["search_end"] = str(s2.get("search_end"))
-    res["world_meta"] = meta
-    res["engine_version"] = __version__
-    return res
-
-
-def forecast(data, days=DEFAULT_DAYS):
-    """Per-bar conditional Student-t density forecast of the 5-minute return.
-
-    Fits the engine's baseline ladder prequentially (every bar uses earlier bars only) and returns a DataFrame
-    with one row per scored bar of the window (the pre-sample bars carry no forecast):
-
-        ts          UTC bar time
-        mu_bp       location of the return, basis points
-        sigma_bp    Student-t scale of the return, basis points
-        dof         degrees of freedom
-        var_bp2     implied variance = sigma_bp^2 * dof / (dof - 2)   (basis points squared)
-    """
-    frame, meta = prepare(data, days=days)
-    with tempfile.TemporaryDirectory(prefix="mte_fc_") as root:
-        world_path = _write_world(frame, root, meta["world"])
-        s = pipeline.load_world(world_path, pipeline.CFG["presample_days"])
-        _best, _bits, grids = pipeline.ladder(s, force=_ENGINE_CONFIG["bstar_force"])
+    cfg = config or EngineConfig()
+    s = data if isinstance(data, MarketStream) else build_stream(
+        data, days=days, presample_days=cfg.presample_days
+    )
+    hz = tuple(int(h) for h in horizons)
+    best, bits, grids = _ladder.ladder(s, cfg=cfg, H=hz, causal_return=True)
     g = grids["r"]
-    ts = pd.DatetimeIndex(s["ts"])
-    mu = np.asarray(g["mu"], float)
-    sig = np.asarray(g["sig"], float)
-    nu = np.asarray(g["nu"], float)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        var = np.where(nu > 2, sig ** 2 * nu / (nu - 2), np.nan)
-    fc = pd.DataFrame({"ts": ts, "mu_bp": mu, "sigma_bp": sig, "dof": nu, "var_bp2": var})
-    fc = fc.loc[np.isfinite(fc["mu_bp"]) & np.isfinite(fc["sigma_bp"]) & np.isfinite(fc["dof"])]
-    return fc.reset_index(drop=True)
+    ts = pd.DatetimeIndex(s.ts)
+    mu = np.asarray(g["mu"], dtype=np.float64)
+    sig = np.asarray(g["sig"], dtype=np.float64)
+    nu = np.asarray(g["nu"], dtype=np.float64)
+    bpd = 1 if s.bar_steps >= 288 else max(1, int(round(288 / s.bar_steps)))
+    var = _ladder.moment_variance(
+        s.r, mu, sig, dof=nu, bars_per_day=bpd,
+        window_days=cfg.var_window_days, mode=cfg.var_mode,
+        shrink_m0=cfg.var_shrink_m0, clip_u=cfg.var_clip_u,
+    )
+    fc = pd.DataFrame({
+        "ts": ts,
+        "mu_bp": mu,
+        "sigma_bp": sig,
+        "dof": nu,
+        "var_bp2": var,
+    })
+    for h in hz:
+        fc[f"var_{h}_bp2"] = _ladder.multi_step_variance(var, sig, g[f"vh{h}"])
+    fc = fc.loc[np.isfinite(fc["mu_bp"]) & np.isfinite(fc["sigma_bp"]) & np.isfinite(fc["dof"])].reset_index(drop=True)
+    if return_meta:
+        return fc, {"B_star": best, "ladder_bits": bits, "meta": s.meta}
+    return fc
+
+
+def scan(
+    data,
+    days: int | None = DEFAULT_DAYS,
+    families: tuple[str, ...] | list[str] | None = None,
+    oov: bool | None = None,
+    config: EngineConfig | None = None,
+) -> dict:
+    """In-memory two-stage mechanism discovery (zero temp parquet I/O, zero globals).
+
+    Searches the first 2/3 of the window, confirms every candidate on the last 1/3 with
+    safe non-day-multiple shift nulls and 2-half stability checks, optionally runs the
+    self-calibrating out-of-vocabulary family (``oov=True``), and deduplicates >50% episode overlap.
+    """
+    from dataclasses import replace
+    from .discovery.pipeline import s2_search_confirm
+
+    cfg = config or EngineConfig()
+    if families is not None:
+        cfg = replace(cfg, families=tuple(families))
+    if oov is not None:
+        cfg = replace(cfg, oov=bool(oov))
+    s = data if isinstance(data, MarketStream) else build_stream(
+        data, days=days, presample_days=cfg.presample_days,
+    )
+    res, s2, grids_full = s2_search_confirm(s, cfg)
+    res["S2_confirm"] = s2
+    res["search_end"] = s2["search_end"]
+    res["world_meta"] = s.meta
+    res["engine_version"] = __version__
+    out = _jsonable(res)
+    _store_grids(out, grids_full)
+    return out
+
+
+def date(
+    data,
+    findings: dict | None = None,
+    days: int | None = DEFAULT_DAYS,
+    alpha: float = 0.02,
+    segment_selective: bool = False,
+    n_perm: int = 400,
+    config: EngineConfig | None = None,
+) -> list[dict]:
+    """Date start/stop/burst structural breaks for accepted or segment-selected programs."""
+    from .discovery.dating import date_program, segment_scan_clock
+
+    cfg = config or EngineConfig()
+    s = data if isinstance(data, MarketStream) else build_stream(
+        data, days=days, presample_days=cfg.presample_days,
+    )
+    if findings is None:
+        findings = scan(s, days=days, config=cfg)
+    g_cached = _lookup_grids(findings, s.ts.size)
+    if g_cached is not None:
+        grids = g_cached
+    else:
+        best = findings.get("B_star")
+        if best:
+            grids = {}
+            for fac in ("r", "f"):
+                spec = best.get(fac, "none")
+                if fac == "f" and (not s.has_flow or spec == "none"):
+                    grids["f"] = {k: np.full(s.ts.size, np.nan, dtype=np.float64) for k in ("z", "nu", "mu", "sig")}
+                else:
+                    m, F = _ladder.fit_member(s, fac, spec, cfg, H=(), causal_return=True)
+                    grids[fac] = {k: _ladder.to_grid(m, F, k) for k in ("z", "nu", "mu", "sig")}
+        else:
+            _, _, grids = _ladder.ladder(s, cfg=cfg, H=(), causal_return=True)
+
+    progs = list(findings.get("accepted") or [])
+    if segment_selective and not progs:
+        a_seg = float(cfg.alpha) / 4.0 if s.has_flow else float(cfg.alpha) / 2.0
+        seg_r = segment_scan_clock(s, grids["r"], cfg, target="r", alpha_family=a_seg)
+        seg_f = (
+            segment_scan_clock(s, grids["f"], cfg, target="f", alpha_family=a_seg, seed_rot=89_300_000)
+            if s.has_flow
+            else {"accepted": [], "segments_used": [], "note": "no flow"}
+        )
+        progs = list(seg_r.get("accepted") or []) + list(seg_f.get("accepted") or [])
+        findings.setdefault("segment_scan", _jsonable({"r": seg_r, "f": seg_f, "accepted": progs}))
+
+    zr = np.asarray(grids["r"]["z"], dtype=np.float64)
+    zf = np.asarray(grids["f"]["z"], dtype=np.float64)
+    out = []
+    for i, item in enumerate(progs):
+        d = date_program(s, zr, zf, item, alpha=alpha, n_perm=n_perm, seed=7 + i, cond_set=cfg.cond_set)
+        if d is not None:
+            d["family"] = item.get("family")
+            d["program_desc"] = describe(item)
+            if "segment" in item:
+                d["segment"] = item["segment"]
+        out.append(_jsonable(d))
+    return out
+
+
+def scan_panel(
+    panel,
+    max_days: int = 5,
+    hours_per_day: int = 6,
+    already_standardized: bool = True,
+    min_history_days: int = 20,
+    z_clip: float | None = 6.0,
+    threshold_bits: float = 0.0,
+    min_unwind_minus_shock: float = 0.0,
+    reversion_filter: bool = False,
+    reversion_threshold: float = 0.8308255426028883,
+    history_panel=None,
+) -> dict:
+    """Hidden forced-unwind panel detector with optional reversion filter."""
+    from .panel.unwind import scan_panel as _scan_panel
+
+    return _jsonable(_scan_panel(
+        panel, max_days=max_days, hours_per_day=hours_per_day,
+        already_standardized=already_standardized, min_history_days=min_history_days,
+        z_clip=z_clip, threshold_bits=threshold_bits,
+        min_unwind_minus_shock=min_unwind_minus_shock,
+        reversion_filter=reversion_filter,
+        reversion_threshold=reversion_threshold,
+        history_panel=history_panel,
+    ))
 
 
 def _n(k, unit="bar"):
-    """'1 bar', '3 bars'."""
     return f"{k} {unit}" if str(k) in ("1", "-1") else f"{k} {unit}s"
 
 
-def describe(item):
-    """One-line human-readable description of an accepted program."""
+def describe(item: dict) -> str:
+    """One-line human-readable description of an accepted program (fixes PERIODIC bug)."""
     fam = item.get("family", "")
     p = item.get("program") if isinstance(item.get("program"), dict) else None
     actor = item.get("actor")
@@ -289,20 +251,26 @@ def describe(item):
         return (f"clock {p.get('slot')}: {p.get('source')} sign over {_n(p.get('k'))}, "
                 f"{p.get('decay')} decay, {_n(p.get('w'))} ({tgt})")
     if fam == "CLOCK-RET" and p:
-        return (f"clock {p.get('slot')}: {p.get('kernel')} follows the sign of the trailing {_n(p.get('T'))}, "
+        z = str(p.get("zone", "UTC"))
+        zstr = f" {z}" if z != "UTC" else ""
+        return (f"clock {p.get('slot')}{zstr}: {p.get('kernel')} follows the sign of the trailing {_n(p.get('T'))}, "
                 f"{p.get('mode')} {_n(p.get('w'))}")
-    if fam == "PERIODIC" and p:
-        return (f"period {_n(p.get('P'))}, phase {p.get('phase')}: {p.get('kernel')} for {_n(p.get('w_post'))} "
-                f"(sign {p.get('sign', 0)})")
+    if fam == "PERIODIC":
+        # Handle BOTH nested item["program"] and flat pipeline dict (period_bars / phase_bar)!
+        pp = p if p is not None else item
+        period = pp.get("period_bars", pp.get("P"))
+        phase = pp.get("phase_bar", pp.get("phase"))
+        return (f"period {_n(period)}, phase {phase}: {pp.get('kernel')} for {_n(pp.get('w_post'))} "
+                f"(sign {pp.get('sign', 0)})")
     if fam == "STATE-X" and p:
         return f"state {p.get('state')} {p.get('side', '')} threshold: {p.get('kernel')} for {_n(p.get('w_post'))}"
-    if fam == "FLOW-STATE" and isinstance(item.get("program"), list):
-        a = item["program"]
-        return f"trigger {a[0]} window {a[1]} {a[2]} level {a[3]}: {a[4]} for {_n(a[5])}"
     if fam == "DATED" and p:
         return f"dates {p.get('day_set')} at {p.get('slot', p.get('clock_bin'))} {p.get('zone')}: {_n(p.get('w_post'))}"
     if fam == "OOV" and p:
-        edge = ">=" if p.get("side", 1) > 0 else "<="
-        return (f"{p.get('kernel')} when {p.get('feature')} {edge} {p.get('thr'):.4g} "
+        s1 = int(p.get("side", 1))
+        cond = f"|{p.get('feature')}| >= {p.get('thr'):.4g}" if s1 == 0 else (
+            f"{p.get('feature')} {'>=' if s1 > 0 else '<='} {p.get('thr'):.4g}"
+        )
+        return (f"{p.get('kernel')} when {cond} "
                 f"(extreme {p.get('q', 0) * 100:g}% tail), next {_n(p.get('w_post'))}")
     return str(p if p is not None else item)[:200]

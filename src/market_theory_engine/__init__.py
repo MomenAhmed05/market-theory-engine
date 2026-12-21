@@ -1,9 +1,26 @@
-"""Market Theory Engine: mechanism discovery and density forecasting for 5-minute market data.
+"""Market Theory Engine 1.3.0: causal forecasting, mechanism discovery, break dating, panel unwind, and market synthesis."""
+from .api import __version__, date, describe, forecast, prepare, scan, scan_panel
+from .baseline.generator import MTEGenV3
+from .config import DEFAULT_DAYS, EngineConfig, MIN_DAYS
+from .stream import MarketStream, build_stream, day_index_from_ts, infer_bar_steps, to_epoch_sec
+from .tradeable import tradeable
 
-    import market_theory_engine as mte
-    findings = mte.scan("bars.parquet")       # discovered mechanisms (readable programs)
-    fc = mte.forecast("bars.parquet")         # per-bar conditional Student-t density forecast
-"""
-from .api import DEFAULT_DAYS, MIN_DAYS, __version__, describe, forecast, prepare, scan
-
-__all__ = ["DEFAULT_DAYS", "MIN_DAYS", "__version__", "describe", "forecast", "prepare", "scan"]
+__all__ = [
+    "__version__",
+    "DEFAULT_DAYS",
+    "MIN_DAYS",
+    "EngineConfig",
+    "MTEGenV3",
+    "MarketStream",
+    "build_stream",
+    "date",
+    "describe",
+    "forecast",
+    "prepare",
+    "scan",
+    "scan_panel",
+    "tradeable",
+    "day_index_from_ts",
+    "infer_bar_steps",
+    "to_epoch_sec",
+]

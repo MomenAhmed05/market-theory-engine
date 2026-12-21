@@ -1,149 +1,94 @@
 # Architecture
 
-The package has one public module (`api.py`), one command line entry point (`cli.py`) and an internal engine
-(`_engine/`) of 29 modules. Everything the engine computes is **prequential**: a quantity used at block `b`
-(usually one calendar month) is fitted on bars of blocks before `b` only.
+Market Theory Engine 1.3.0 is organized as a modular, zero-global-state, in-memory Python package (`src/market_theory_engine/`). Every forecasting and discovery step is strictly **prequential**: any parameter applied to month `b` is fitted on months `< b` only, and return forecasts never use contemporaneous order flow from the same bar.
 
-## Data model
+## Package layout
 
+```text
+src/market_theory_engine/
+  api.py                 Public API: prepare, forecast, scan, date, scan_panel, describe
+  config.py              Immutable frozen EngineConfig dataclass (zero module-level mutable state)
+  stream.py              In-memory MarketStream builder (pandas 2/3 UTC epoch-second safe)
+  tradeable.py           Fresh-holdout cost-adjusted edge evaluator
+  check.py               One-command workflow (Binance public archive fetch + plain-English verdicts)
+  card.py                PNG verdict card renderer
+  report.py              Self-contained Markdown & offline HTML report generator
+  cli.py                 CLI entry point (`mte check|scan|forecast|date|panel|generate`)
+  mcp_server.py          MCP server (`mte-mcp`, 6 tools)
+  baseline/
+    garch_fast.py        Numba-compiled analytical-gradient L-BFGS-B MLE for Student-t GARCH, TGAS, HAR, B2C_ASYM
+    ladder.py            Prequential MDL model-selection ladder + empirical-Bayes winsorized moment variance
+    seasonal.py          Empirical-Bayes shrunk intraday x day-type seasonality (UTC / NY / LON DST-aware)
+    student_t.py         Student-t log-density, score, and tail utilities
+    generator.py         Calibrated synthetic market generator (MTEGenV3)
+  discovery/
+    pipeline.py          In-memory two-stage search/confirm pipeline + harmonic flow detrending + deduplication
+    families.py          CLOCK-LOC/VOL/FLOC, CLOCK-SIGNED, CLOCK-RET, PERIODIC, DATED (LOC+VOL), STATE-X
+    fitting.py           Joint prequential MAP fitter (location + log-scale, directional sign enforcement)
+    nulls.py             Sequential Besag-Clifford null calibration, holiday-safe non-day shifts, GPD tail fallback
+    program.py           Canonical Program dataclass and episode-bar extraction
+    dating.py            Segment-selective clock scanner + autocorrelation-safe block-permutation CUSUM break dater
+    oov.py               Self-calibrating 4-head LightGBM out-of-vocabulary family (zero external pool)
+  panel/
+    unwind.py            Bayesian multi-day forced-unwind detector + vectorized LOO-direction reversion classifier
+  data/
+    documented_schedules.json   Known market-clock prior metadata
 ```
-input bars (ts UTC, close, ret, flow, volume, oi)
-  -> 5-minute UTC grid, complete UTC days (288 bars/day), monthly blocks
-     (coarser bars, multiples of 5 minutes, sit on their own slots; no flow column -> returns-only background)
-     r = 1e4 * ret          (returns in basis points; a return spanning a missing bar is not coded)
-     f = flow               (signed order flow)
-     o = 1e4 * dOI / OI     (open interest change, unused when OI is constant)
-     pre-sample = first 20 days
-```
 
-A bar is *valid* when the values needed by a family are finite. Missing bars simply drop out; the grid does
-not impute prices.
+## 1. Canonical in-memory stream (`stream.py`)
 
-## Baseline ladder
+Input tables (`DataFrame`, `.parquet`, or `.csv`) are standardized into an immutable-style `MarketStream` entirely in memory — no temporary parquet round-trips. All timestamp arithmetic uses explicit int64 UTC epoch seconds, ensuring identical behavior on both pandas 2.x (nanosecond default) and pandas 3.x (microsecond default).
 
-For returns (`r`) and flow (`f`) separately, a small ladder of past-only models is fitted. Each member gets a
-code length (the bits it needs to describe the data). The shortest code is `B*`; its standardised residual `z`
-is the search field.
+- **Intraday bars (`5m`, `15m`, `60m`, `240m`):** placed on a 5-minute UTC grid of complete days (`288` slots/day) with local time-of-day indices precomputed for `UTC`, `America/New_York`, and `Europe/London` (including daylight saving transitions). Returns are coded only when the previous bar is exactly one native step earlier; missing bars drop out without imputation.
+- **Daily or coarser bars (`>= 1d`):** kept natively on their bar index without expanding onto a 5-minute grid, using an adaptive minimum warm-up (`60` bars).
 
-| Member | Model |
-|--------|-------|
-| `B0` | iid Student-t |
-| `B1` | location (flow lags; AR lags for flow) + time-of-day scale + GARCH(1,1)-t volatility, fitted prequentially |
-| `B1L` | `B1` plus extra lags (returns 1,2,3,6,12; flow 1,3,12) |
-| `B1W` | `B1` with a weekday/Saturday/Sunday x time-of-day scale |
-| `B1MT` / `B1MTL` | score-driven (Beta-t-GARCH) volatility, day-type x time-of-day scale, generic multi-horizon flow means in both factors; `B1MTL` adds the `B1L` lags |
+## 2. Causal baseline ladder & variance forecasting (`baseline/`)
 
-The forecast API returns the selected member's conditional Student-t density: location `mu_bp`, scale
-`sigma_bp`, degrees of freedom `dof` (variance = `sigma_bp^2 * dof / (dof - 2)`).
+For returns (`r`) and (when present) signed order flow (`f`), a ladder of past-only conditional Student-t models is fitted prequentially by calendar month. Each candidate is scored by its exact out-of-sample prequential code length (bits); the shortest code is selected as `B*`:
 
-## Program grammar
+| Member | Structure |
+|--------|-----------|
+| `B0` | Unconditional Student-t |
+| `B1MG` / `B1MGL` | Huber location regression on strictly past lags/means + EB-shrunk ToD×day-type scale + GARCH(1,1)-t |
+| `B1MT` / `B1MTL` | Score-driven Beta-t-GARCH (TGAS) volatility; `L` adds longer return horizons |
+| `B2C` / `B2CL` | Two-component (fast + slow) asymmetric Beta-t-GARCH (`B2C_ASYM`) capturing leverage and multi-scale volatility persistence; optional causal Parkinson OHLC range innovation (`+PK`) when selected by MDL |
+| `B1HAR0` / `*0` | Parsimonious intercept-only and log-HAR-t members added to the daily-bar ladder alongside ridge-regularized slopes |
 
-A program is a readable rule: *which input*, *which filter*, *which effect*, *how long*. Every legal program in
-a family is enumerated, screened with a fast score, and only the best few are refitted exactly.
+All models use analytical forward sensitivities compiled in Numba for fast, deterministic L-BFGS-B optimization, with shared Huber/seasonal caches across candidate members.
 
-| Family | Filter | Effect | Window |
-|--------|--------|--------|--------|
-| `CLOCK-LOC` | daily clock (UTC, NY, LON; weekdays option) | return location + / - | next 1-24 bars |
-| `CLOCK-VOL` | same clocks | volatility scale | next 1-24 bars |
-| `CLOCK-FLOC` | same clocks | flow | next 1-24 bars |
-| `FLOW-STATE` | flow / price / drawdown threshold crossings (rarity levels) | price, flow | 3 / 12 / 48 bars |
-| `PERIODIC` | cycle P and phase (not a divisor of one day) | location or volatility | 1-24 bars |
-| `STATE-X` | trailing return (1 h to 5 days), new 1-day high/low, EMA of flow, round level, volatility regime, previous-bar flow/return shock | location, flow, volatility | 3-72 bars |
-| `CLOCK-RET` | clock slot + sign of the trailing return | flow or price | inside / after the slot |
-| `CLOCK-SIGNED` | clock slot + sign of the window's own opening flow/return | return | 4-36 bars |
-| `DATED` | named date set (`FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or the dates flagged in a supplied `caldays` 0/1 column) | return location or volatility | 6-48 bars |
-| `OOV` | nothing beyond its own feature tail: a learned proposer is distilled into one feature threshold | location, volatility or flow | 1-24 bars |
+**Variance forecasting (`moment_variance`):** rather than relying solely on the raw Student-t variance `sigma^2 * nu/(nu-2)` (which can blow up as `nu -> 2`), v1.3.0 scales `sigma^2` by a strictly causal 30-day rolling empirical-Bayes factor of winsorized squared standardized residuals shrunk toward the theoretical Student-t ratio (`eb_winsor`), then propagates exact closed-form multi-step variance ratios `var_h_bp2`.
 
-## Out-of-vocabulary family
+## 3. Program grammar & discovery (`discovery/`)
 
-Mechanisms outside the grammar can still be caught, without losing readable output. `family_oov` fits three
-gradient-boosted heads (LightGBM) on a generic 56-feature matrix (return and flow lags and rolling sums,
-log-volume ratio, log open-interest change, moving-average distances, drawdown, a realized-volatility ratio,
-time-of-day and weekday) to predict next-bar return, its magnitude and flow. It uses the complete supplied
-window: heads are fitted on the first two thirds and scored by the Spearman correlation of prediction and
-target on the last third. A proposing head's extreme prediction bars are recovered by the best single-feature tail program (feature,
-side, threshold at quantile q, kernel, response window, sign chosen by prequential bits on the first two
-thirds); that program is reported and its episode bars (bars `t+1 .. t+w_post` after each trigger) are the
-family's output.
+Each family enumerates readable, typed programs, screens them rapidly, refits top candidates exactly with prequential MAP updates, and charges a complexity penalty `1 + log2(family size)`:
 
-**Gate (v1.2, background-matched).** Any market is partly predictable (volatility clustering, flow persistence,
-volume-volatility links), so a head's correlation means something only against backgrounds of the same type. Per
-head the gate uses two statistics: the correlation above, and the in-sample strength `T` of the distilled program
-(the t of the target in its episode bars against all bars, best over response window and direction). Each is
-compared with a threshold learned from `data/oov_gate_v12.json`, a pool of 402 pure-background worlds of three
-generators. `family_oov.background_stats` describes a world by daily medians of standard stylised facts; each head
-uses only the ones that can drive its target (`HEAD_FEAT`: return autocorrelation, flow-to-return link, leverage
-and tails for `loc`; volatility clustering and memory, leverage, volume- and flow-volatility links for `abs`;
-flow persistence and return-to-flow link for `flow`; time-of-day profile for all). For a world `x`, the 25
-nearest pool worlds give mean `mu(x)` and spread `sd(x)` of the statistic; threshold = `mu + q sd`, with `q` the
-`1 - 0.05/6` quantile of the pool's leave-one-out standardised residuals (normalised conformal), so about 5% of
-pure-background worlds pass. If the 25th neighbour is farther than the 0.99 leave-one-out quantile of the same
-distance, the statistic abstains (`heads[h]['abstained']`). A head proposes if any in-span statistic passes.
-`api.scan` then drops an OOV program whose episodes lie more than 50% inside a frozen program's or a stronger OOV
-program's episodes. `oov_gate_mode='fixed'` reproduces the v1.1 thresholds (`data/oov_gate.json`).
+| Family | Trigger / filter | Effect | Window |
+|--------|------------------|--------|--------|
+| `CLOCK-LOC` | Fixed clock slot (UTC, NY, or LON; all days or weekday/calendar masks) | Return location (`PRICE+`, `PRICE-`, `REVERSAL`) | 1–6 bars |
+| `CLOCK-FLOC` | Same clocks on `K=6` Fourier-detrended flow residuals | Order-flow location | 1–6 bars |
+| `CLOCK-RET` | Clock slot + sign of trailing return | Return or flow continuation/reversal | inside/after slot |
+| `PERIODIC` | Cycle period `1h–48h` (excluding exact day divisors & diurnal aliases) | Return, volatility, or flow | 1–24 bars |
+| `STATE-X` | Trailing return, 1-day high/low break, flow EMA, round price level, vol regime, MA gap, lagged shocks (with HAC screening + flow/vol/constant rivals) | Return, signed reversal, flow, or volatility | 3–72 bars |
+| `DATED` | `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` column | Return location **or volatility (`VOL`)** | 6–48 bars |
+| `OOV` *(opt-in)* | Self-calibrating 4-head LightGBM (`loc`, `loc6`, `abs`, `flow`) distilled into top-K multi-block threshold rules (depth 1–2, optional sign feature) | Return, volatility, or flow | 1–24 bars |
 
-The frozen families keep their two-stage protocol; the OOV family runs beside them in `api.scan` when enabled
-(`scan(..., oov=True)` or `mte scan --oov`; default off) and can be run alone with `scan(..., families=[],
-oov=True)`. Sealed test (BENCHMARKS.md, section 10b): false claims 25 of 500 on noise and 0 of 241 on a generator
-never used in development, recall 54 of 117 against LightGBM 70.
+### Null calibration & two-stage confirmation
 
-Structure is charged in bits: a program pays `1 + log2(number of programs in its family)` (or the hierarchical
-class-prior code when a corpus is configured). A program is accepted only if its gain exceeds the structure
-charge plus the null threshold.
+- **Search (first 2/3 of window):** each family runs its full search on shifted/rotated null copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for episode confirmation). Sequential Besag-Clifford early stopping controls family-wise error at `alpha / n_families` (`0.01` total), with an exact full-draw fallback if a GPD tail fit becomes overly heavy-tailed (`shape > 0.30`).
+- **Confirmation (unseen last 1/3):** every candidate accepted in the search third is refitted on the unseen last third and must achieve: (1) positive confirmation gain, (2) confirmation null `p <= alpha / n_candidates`, and (3) positive gain in **both halves** of the confirmation third. Overlapping accepted programs (`> 50%` episode overlap) are deduplicated in descending gain order.
+- **Self-calibrating OOV (`--oov`):** fits its 4 LightGBM heads on residualized features (excluding own-volatility leakage for `abs`) over the first 2/3, distills multi-block threshold rules (`>= 2` blocks), evaluates them on the unseen last 1/3 with a 249-draw circular shift null (`alpha = 0.05/4`) and an episode-backed two-half gate check — requiring zero external reference pool and zero abstention.
 
-## Nulls and confirmation
+## 4. Break dating (`discovery/dating.py`)
 
-- **Null calibration.** For each family the whole search is re-run on null draws and the family maximum is
-  collected. `tau` is the `1 - alpha_family` quantile of that maximum (alpha 0.01 split over the families).
-  - clocks: residuals rotated circularly within each UTC day;
-  - state and threshold families: the trigger/state series shifted by whole days (7-60);
-  - periodic: within-day rotation of the return and flow residuals;
-  - dated: the date flag rolled by whole days;
-  - clock-return / clock-signed: sign series shifted by whole days or rotated within days.
-  Sequential early stopping gives the same p-value rule with a reachable minimum p.
-- **Two-stage protocol.** The engine searches the first two thirds of the window; each candidate is refitted
-  on the last third and its null test is repeated there. A candidate is kept only when the confirmation gain
-  is positive and the confirmation p-value passes. Duplicates with more than 50% overlapping bars are removed.
-  Clock-signed programs report their full-window fit and a half-split stability check.
+`api.date()` tests each accepted program (or, when `segment_selective=True`, clock rules discovered across a pre-declared grid of window sub-segments so transient rules active for only 15–50% of the window are not diluted away) using daily program gains. A CUSUM scan detects `starts`, `stops`, or `bursts`, calibrated by circular permutations (automatically switching to 5-day circular block permutations when `|lag-1 autocorrelation| > 0.15`) and outputs a 90% block-bootstrap confidence interval for the switch date.
 
-## Module map (`_engine/`)
+## 5. Hidden forced-seller panel detector (`panel/unwind.py`)
 
-| Module | Role |
-|--------|------|
-| `pipeline.py` | world loading, baseline ladder, family orchestration, `run_world` |
-| `search_confirm.py` | two-stage search + confirmation, result rows |
-| `worlds.py` | train split helper, baseline grids, held-out scoring |
-| `background_ladder.py` | `B0` / `B1` / `B1L` / `B1W` baseline members |
-| `background_models.py` | `B1M` / `B1MT` / `B1MTL` / `B2N` members |
-| `background_hstep.py` | multi-step variance closed form |
-| `fitting.py` | joint prequential MAP fitter (location + log-scale, sign rule) |
-| `student_t.py` | Student-t density and fitting helpers |
-| `actors_clock.py`, `actors_daily.py`, `actor_columns.py` | single-actor clock designs and series fits |
-| `actors_threshold.py`, `actors_pooled.py` | threshold-actor triggers and pooled actor fits |
-| `family_periodic_state.py` | PERIODIC and STATE-X families |
-| `family_clock_signed.py`, `family_clock_return.py` | CLOCK-SIGNED and CLOCK-RET families |
-| `family_dated.py` | DATED family |
-| `family_oov.py` | OOV family: gradient-boosted proposer, background-matched gate with abstention, single-feature-tail distillation |
-| `episodes.py` | episode bars and overlap test of accepted programs |
-| `clock_grammar.py` | typed program grammar and menu enumeration |
-| `rival.py`, `rival_plus.py` | information-matched (binned) and tail-resolving rivals |
-| `priors.py` | class prior over program classes (code length prior) |
-| `sequential_null.py` | sequential null machinery and early stop |
-| `state_null.py` | state-series null check |
-| `confirm_sequential.py`, `confirm_window.py` | family-specific window confirmation tests |
-| `bench_data.py`, `bench_scores.py` | world file loading, density scores and bootstrap helpers |
+`api.scan_panel()` implements a two-stage detector on `(days, hours_per_day, assets)` return panels:
 
-## Determinism and speed
+1. **Bayesian multi-day unwind vs single-hour shock (`window_gain`):** computes the exact marginal log-likelihood ratio across all multi-day trading schedules `{0, 0.5, 1}^n` against a single-hour cross-sectional shock, with strictly point-in-time cross-sectional residualization (`residualize_panel`) and Winsorization (`z_clip=6.0`).
+2. **LOO-direction reversion classifier (`reversion_score`, `reversion_filter=True`):** projects the post-start residual path onto the window's holdings vector using leave-one-out inside the window to remove own-noise bias, then scores partial-reversion impact profiles (`rho > 0`, exponential and power-law decay, flat and U-shaped schedules) against permanent informed repricing (`rho = 0`).
 
-All randomness comes from fixed seeds (`seed_rot`, `seed_x`) and the same input gives the same output. The
-heaviest parts are the null loops: each draw re-runs a family search. Most time is spent in NumPy and Numba
-kernels; the first call compiles them. The OOV proposer uses LightGBM with a fixed seed. `scan` uses one
-process.
+## 6. Synthetic market generator (`baseline/generator.py`)
 
-## Design rules that keep false claims low
-
-1. Every candidate pays its code length; simpler programs win ties.
-2. The null repeats the *search*, not a single fixed test.
-3. Confirmation lives on data not used to pick the candidate.
-4. A family without a valid confirmation null cannot accept.
-5. Nothing is tuned on the test worlds; configuration is fixed across datasets.
+`MTEGenV3` fits `B2C_ASYM` volatility dynamics with empirical-Bayes shrunk intraday seasonality and Student-t innovations, then simulates stationary realistic return paths preserving volatility clustering, heavy tails, leverage asymmetry, and intraday seasonality.

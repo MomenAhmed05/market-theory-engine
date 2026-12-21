@@ -1,5 +1,5 @@
 {
- "purpose": "D8 S1-d (owner G-172): the documented-schedule part of the clock-class code prior. The full public calendar of fixes, opens, closes, auctions, settlements and scheduled releases of the zones UTC, New York (America/New_York), London (Europe/London) and Tokyo (UTC+9, no DST). Written from public market calendars and exchange / benchmark rules, NOT from the A0-3 / A0-4 miss tables. Times are local times of the zone. A clock is DOCUMENTED iff its zone and 5-min slot equal an entry's (zone, time) or lie within +- 10 min of it (the release / auction response window), with a matching weekday mask when the entry has one.",
+ "purpose": "Public calendar of documented market fixes, opens, closes, auctions, settlements, and scheduled macro releases across UTC, New York (America/New_York), London (Europe/London), and Tokyo (UTC+9, no DST). Compiled from public exchange and benchmark schedules. Times are local times of each zone. A clock is marked documented when its zone and 5-minute slot match an entry or lie within +-10 minutes of it, with a matching weekday mask when specified.",
  "zones": {"UTC": "UTC", "NY": "America/New_York", "LON": "Europe/London", "TKY": "UTC+9 (expressed as UTC = local - 9 h)"},
  "entries": [
   {"zone": "NY", "time": "08:30", "days": "Wkday", "name": "US macro releases (employment, CPI, retail sales, claims, GDP)"},
