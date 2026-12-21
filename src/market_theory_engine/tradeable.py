@@ -49,7 +49,7 @@ class _NotComputable(Exception):
 
 
 def _dow(ts: pd.DatetimeIndex) -> np.ndarray:
-    return np.asarray(ts.dayofweek if hasattr(ts, "dayofweek") else ts.day_of_week)
+    return np.asarray(ts.day_of_week if hasattr(ts, "day_of_week") else ts.dayofweek)
 
 
 def _cost(cost_bp) -> float:
@@ -84,7 +84,7 @@ def _gotobi(ts: pd.DatetimeIndex) -> np.ndarray:
         last = (d + pd.offsets.MonthEnd(0)).day
         if d.day in (5, 10, 15, 20, 25) or d.day == last:
             t = d
-            while t.dayofweek >= 5:
+            while t.day_of_week >= 5:
                 t -= pd.Timedelta(days=1)
             target.add(t)
     return np.asarray(ts.normalize().isin(list(target)))

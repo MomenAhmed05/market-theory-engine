@@ -789,7 +789,7 @@ def _gotobi(ts: pd.DatetimeIndex) -> np.ndarray:
         last = (d + pd.offsets.MonthEnd(0)).day
         if d.day in (5, 10, 15, 20, 25) or d.day == last:
             t = d
-            while t.dayofweek >= 5:
+            while t.day_of_week >= 5:
                 t -= pd.Timedelta(days=1)
             target.add(t)
     return np.asarray(ts.normalize().isin(list(target)), dtype=bool)
@@ -822,7 +822,7 @@ def daily_clocks(s: MarketStream, min_share: float = 0.5) -> list[tuple[str, np.
 
 def cond_clocks(s: MarketStream, daily: list[tuple[str, np.ndarray]], conds: tuple[str, ...]) -> list[tuple[str, np.ndarray]]:
     ts = pd.DatetimeIndex(s.ts)
-    dow = np.asarray(ts.dayofweek, dtype=np.int64)
+    dow = np.asarray(ts.day_of_week, dtype=np.int64)
     dom = np.asarray(ts.day, dtype=np.int64)
     me = np.asarray(ts.is_month_end) | np.asarray((ts + pd.Timedelta(days=1)).day == 1)
     masks: dict[str, np.ndarray] = {c: dow == i for i, c in enumerate(CLOCK_MASKS[1:8])}
@@ -1054,7 +1054,7 @@ class DailyContext:
         self._sp_masks: list[np.ndarray] = []
         if sp_names:
             ts = pd.DatetimeIndex(s.ts)
-            dow = np.asarray(ts.dayofweek, dtype=np.int64)
+            dow = np.asarray(ts.day_of_week, dtype=np.int64)
             dom = np.asarray(ts.day, dtype=np.int64)
             me = np.asarray(ts.is_month_end) | np.asarray((ts + pd.Timedelta(days=1)).day == 1)
             base_sp = {

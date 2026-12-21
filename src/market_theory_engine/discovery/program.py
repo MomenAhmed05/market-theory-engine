@@ -154,14 +154,14 @@ def _zone_daysets(s: MarketStream, zone: str) -> tuple[np.ndarray, np.ndarray, d
     day_int = (to_epoch_sec(loc.tz_localize(None).tz_localize("UTC")) // 86400).astype(np.int64)
     uniq, day_idx = np.unique(day_int, return_inverse=True)
     dates = pd.to_datetime(uniq * 86400, unit="s", utc=True)
-    dow = np.asarray(dates.dayofweek, dtype=np.int64)
+    dow = np.asarray(dates.day_of_week, dtype=np.int64)
     dom = np.asarray(dates.day, dtype=np.int64)
     flags: dict[str, np.ndarray] = {"FIRST_FRIDAY": (dow == 4) & (dom <= 7)}
     last_bd = np.zeros(dates.size, dtype=bool)
     years, months = np.asarray(dates.year), np.asarray(dates.month)
     for y, m in sorted(set(zip(years.tolist(), months.tolist()))):
         d = pd.Timestamp(int(y), int(m), 1) + pd.offsets.MonthEnd(0)
-        while d.dayofweek >= 5:
+        while d.day_of_week >= 5:
             d -= pd.Timedelta(days=1)
         last_bd |= (years == y) & (months == m) & (np.asarray(dates.day) == d.day)
     flags["LAST_BUSINESS_DAY"] = last_bd

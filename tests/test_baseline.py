@@ -174,9 +174,11 @@ def test_strict_forecast_causality_same_bar_flow():
     t0_ts = ts[t0_idx]
 
     # Even if a caller passes causal_return_forecast=False, api.forecast() MUST stay causal!
+    # Pin a single member (use_ohlc_range_mdl=False) so full-span MDL selection cannot flip
+    # between B2C@UTC and B2C+PK@UTC when future OHLC bars are massively mutated.
     cfg = EngineConfig(
         bstar_members=("B2C",), bstar_zones=("UTC",), var_mode="eb_winsor",
-        causal_return_forecast=False,
+        use_ohlc_range_mdl=False, causal_return_forecast=False,
     )
     fc1 = api.forecast(df1, days=120, horizons=(12, 288), config=cfg)
 
@@ -209,6 +211,22 @@ def test_strict_forecast_causality_same_bar_flow():
     # ALL columns (including F_{t0} multi-step var_12_bp2, var_288_bp2) must be invariant to bars > t0
     for col in ("mu_bp", "sigma_bp", "dof", "var_bp2", "var_12_bp2", "var_288_bp2"):
         assert float(rt[col].iloc[0]) == float(r1[col].iloc[0]), f"future leak in {col}"
+
+    # Also verify B2C+PK@UTC (causal Parkinson range member) is bit-exact causal at t0
+    from market_theory_engine.baseline import ladder
+    from market_theory_engine.stream import build_stream
+
+    s1 = build_stream(df1, days=120)
+    sf = build_stream(df_flow, days=120)
+    st = build_stream(df_fut, days=120)
+    m1, F1 = ladder.fit_member(s1, "r", "B2C+PK@UTC", cfg, H=(12,), causal_return=True)
+    mf, Ff = ladder.fit_member(sf, "r", "B2C+PK@UTC", cfg, H=(12,), causal_return=True)
+    mt, Ft = ladder.fit_member(st, "r", "B2C+PK@UTC", cfg, H=(12,), causal_return=True)
+    pos = int(np.flatnonzero(s1.ts == t0_ts)[0])
+    for key in ("mu", "sig", "nu", "vh12"):
+        g1 = float(ladder.to_grid(m1, F1, key)[pos])
+        assert float(ladder.to_grid(mf, Ff, key)[pos]) == g1, f"B2C+PK same-bar flow leak in {key}"
+        assert float(ladder.to_grid(mt, Ft, key)[pos]) == g1, f"B2C+PK future leak in {key}"
 
 
 def test_mtegen_v3_ohlc_and_pandas_units():

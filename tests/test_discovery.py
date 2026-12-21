@@ -67,7 +67,7 @@ def test_dated_vol_recovers_first_friday_and_rejects_null():
     nu = np.full(ts.size, 6.0)
     cfg = EngineConfig(alpha=0.02, dated_vol=True, families=("DATED",))
 
-    dow = np.asarray(ts.dayofweek)
+    dow = np.asarray(ts.day_of_week)
     dom = np.asarray(ts.day)
     tod = np.asarray(ts.hour * 12 + ts.minute // 5)
     ticks = np.flatnonzero((dow == 4) & (dom <= 7) & (tod == (13 * 60 + 30) // 5))

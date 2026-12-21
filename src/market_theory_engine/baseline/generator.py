@@ -23,13 +23,14 @@ def _slots_safe(ts_index: pd.DatetimeIndex) -> tuple[np.ndarray, np.ndarray, int
     diffs = np.diff(sec)
     diffs = diffs[diffs > 0]
     step_min = max(1, int(round(float(np.median(diffs)) / 60.0))) if diffs.size else 5
+    dow = ts.day_of_week
     if step_min >= 1440:
         return np.zeros(len(ts), dtype=np.int64), np.asarray(
-            np.where(ts.dayofweek == 5, 1, np.where(ts.dayofweek == 6, 2, 0)), dtype=np.int64
+            np.where(dow == 5, 1, np.where(dow == 6, 2, 0)), dtype=np.int64
         ), step_min
     nslot = max(1, 1440 // step_min)
     sl = np.minimum(((ts.hour * 60 + ts.minute) // step_min).to_numpy(dtype=np.int64), nslot - 1)
-    dt = np.asarray(np.where(ts.dayofweek == 5, 1, np.where(ts.dayofweek == 6, 2, 0)), dtype=np.int64)
+    dt = np.asarray(np.where(dow == 5, 1, np.where(dow == 6, 2, 0)), dtype=np.int64)
     return sl, dt, step_min
 
 
