@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.3.0-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.3.1-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Find the market patterns that survive a fair test. Date when they start or stop. Every loss published.**
 
@@ -107,7 +107,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # market-theory-engine 1.3.0
+mte --version    # market-theory-engine 1.3.1
 ```
 
 ## Quick start
@@ -123,7 +123,28 @@ mte check my_bars.parquet --date --report
 mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 ```
 
-**PASSED** means unlikely to be chance in this window and held on the unseen last third — not that the pattern will continue. **NOT SHOWN** means nothing in the engine's vocabulary passed — not proof that no pattern exists.
+The report is short (made-up market with a rise at 09:00 UTC):
+
+```text
+mte 1.3.1 check | five
+
+data       2025-01-01 .. 2025-03-06 23:55, 18,720 5-minute bars
+test       search to 2025-02-13 08:00, confirm on the unseen rest
+
+PATTERNS   1 confirmed
+  1  Every day at 09:00 UTC: price tends to rise over the next 15 minutes
+     p < 1e-06 | unseen +51.3 bits
+     5 bp cost: TRADEABLE, net 41.19 [36.63, 46.09] bp per trade, 10 trades, break-even 46.19 bp
+  holdout  2025-03-07 .. 2025-03-16, 2,880 bars, not used by the search
+
+RISK       15,840 bars forecast from the past only
+  newest   2025-03-16 23:55: sd 8.9 bp, 95% range -18.1 .. +17.3 bp
+  average  sd 8.9 bp, tail dof 5.1
+```
+
+**Confirmed** means unlikely to be chance in this window and held on the unseen last third. It can stop at any time. **None confirmed** is not proof that no pattern exists. The search is made for 5- and 15-minute bars; on bars of 1 hour or more it misses most patterns, and the report says so. `mte --help` explains the words.
+
+Tables can use commas, semicolons or tabs, usual column names (`Date`, `Adj Close`, `timestamp`, Unix times) and text numbers. The report names every change to your data in a `note` line.
 
 ### Python
 

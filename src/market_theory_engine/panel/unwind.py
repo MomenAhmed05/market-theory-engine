@@ -280,6 +280,15 @@ def scan_panel(
     for every candidate window's best detection. When ``reversion_filter=True``, also requires
     ``reversion_bits > reversion_threshold`` (suppressing permanent-repricing false alarms).
     """
+    if int(hours_per_day) < 1 or int(max_days) < 1:
+        raise ValueError("hours per day and max days must be 1 or more")
+    look = np.asarray(panel, dtype=np.float64)
+    if look.ndim not in (2, 3):
+        raise ValueError(f"the panel needs rows (hours) and columns (markets); this one has {look.ndim} dimension{'s' if look.ndim != 1 else ''}")
+    if not np.isfinite(look).any():
+        raise ValueError("the panel has no numbers")
+    if look.ndim == 2 and look.shape[0] < int(hours_per_day):
+        raise ValueError(f"the panel has {look.shape[0]} rows, less than one day of {int(hours_per_day)} hours")
     if already_standardized:
         Zh = np.asarray(panel, dtype=np.float64)
         if Zh.ndim == 2:

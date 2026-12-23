@@ -28,7 +28,7 @@ def _make_synth_df(days: int = 120, seed: int = 42, plant_clock: bool = False) -
 
 
 def test_exports_and_mcp_tools():
-    assert mte.__version__ == "1.3.0"
+    assert mte.__version__ == "1.3.1"
     for sym in ("scan", "forecast", "date", "scan_panel", "tradeable", "describe", "prepare", "MTEGenV3"):
         assert hasattr(mte, sym)
     assert len(mcp_server.TOOLS) == 6
@@ -131,7 +131,7 @@ def test_check_card_reports_and_cli_subcommands(tmp_path: pathlib.Path, monkeypa
     }
     fake_dates = [{"declared": True, "direction": "starts", "date": "2024-02-10", "p": 0.005, "ci90_days": [38, 42]}]
     md = report.render_markdown("toy", fake_res, dates=fake_dates)
-    assert "15:30 New York time" in md and "starts 2024-02-10" in md
+    assert "15:30 New York time" in md and "starts on 2024-02-10" in md
 
     fc_out = tmp_path / "toy_fc.parquet"
     assert cli.main(["forecast", str(pq), "--days", "90", "--horizons", "12", "-o", str(fc_out)]) == 0
@@ -156,7 +156,7 @@ def test_check_card_reports_and_cli_subcommands(tmp_path: pathlib.Path, monkeypa
     assert (cli_chk_out / "toy_report.html").exists()
 
     mcp_out = mcp_server.mte_check_file(str(pq), days=90, cost_bp=10.0, holdout_days=20)
-    assert "tradeable column:" in mcp_out and "holdout: the last 20 days" in mcp_out
+    assert "holdout  2024-" in mcp_out and "not used by the search" in mcp_out
     assert "holdout_days needs cost_bp" in mcp_server.mte_check_file(str(pq), days=90, holdout_days=20)
 
     oov_txt = check.plain({

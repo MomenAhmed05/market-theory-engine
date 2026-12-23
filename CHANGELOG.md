@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.3.1
+
+Fixes only. The search, forecast, dating and panel methods are the same as in 1.3.0. A table of 220 command line cases (every command, every option, good and bad files) was run on both versions: 1.3.0 ended with a Python traceback in 67 of its 211 cases, 1.3.1 in none. For valid 5-minute, daily, weekly and monthly tables all result numbers are identical.
+
+### Output
+- All commands print one short style: data, test, patterns, cost, risk, files. Long explanations, engine code words, raw JSON and run times are gone from the screen. The JSON files keep everything.
+- Dates are short, equal patterns are shown once, a p value is never shown as 0.
+- `mte --help` explains the words of the report.
+- Card: the cost line no longer covers the dates, the bar size is correct (it always said 5-minute), and the cost test days have their own color.
+- Reports: the number of days is the number in your data (it was always the maximum window).
+
+### Wrong results without a warning, now fixed
+- An unknown name in `--families` gave "no pattern". It is now an error.
+- `--horizons 0` gave a risk of 0. `--n-bars` 0 or less was ignored. `--start` and `--end` were ignored for files. Panels without numbers and tables without a price gave a result.
+- For 15-minute to 4-hour bars the last complete day was always left out. It is used now, so results on these bars can change a little.
+- Single broken prices (more than 3 times off for one bar) and prices of zero or below are left out and named in the report.
+- A table longer than the window says which days are used.
+
+### Known limit, now shown
+- On bars of 1 hour or more the search misses most patterns: 0 of 30 strong hidden patterns in made-up markets, against 15 of 15 time-of-day patterns on 5- and 15-minute bars. The report says so when it finds nothing. The risk forecast is not affected.
+
+### Errors
+- Every wrong input gives one sentence and exit code 2, before the work starts: missing, empty or damaged files, unreadable times, missing columns, unusable output names, dates that are not dates, days in the future.
+- MCP tools answer with a sentence and not with a Python error.
+- File names in any script work in a Windows pipe. Ctrl+C stops without a traceback.
+
+### Input
+- Accepted now: semicolon or tab files, UTF-16, `Date` / `Adj Close` / `timestamp` and similar names, Unix times, day-first dates, text numbers, bar closing times, and bars below 5 minutes (joined to 5-minute bars). Each change is a `note` in the report.
+- A text column no longer stops the run.
+- Missing days of a coin download in parallel.
+
 ## 1.3.0
 
 A ground-up rebuild of the forecasting, discovery, dating, panel, and synthetic generation engine with zero global state, zero temporary parquet I/O, full pandas 2.x and 3.x compatibility, and strictly causal return forecasts throughout.

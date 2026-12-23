@@ -1,4 +1,4 @@
-"""Self-contained Markdown and HTML audit reports for Market Theory Engine v1.3.
+"""Self-contained Markdown and HTML audit reports for one ``mte check``.
 
 Zero external CDN dependencies (renders cleanly offline). Reports every number honestly alongside
 null p-values, unseen-part gains, break-date 90% CIs, fresh-holdout tradeable CIs, and caveats.
@@ -10,6 +10,10 @@ import pathlib
 
 import numpy as np
 
+from . import __version__
+from .check import _utc, verdicts
+from .view import bar_name, date_text, distinct, small, trade_text, when
+
 
 def _fmt(v, digits: int = 2, fallback: str = "-") -> str:
     if isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v):
@@ -17,52 +21,33 @@ def _fmt(v, digits: int = 2, fallback: str = "-") -> str:
     return fallback
 
 
-def _fmt_p(v) -> str:
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v):
-        return f"{v:.4g}"
-    return "-"
-
-
 def _mechanism_rows(res: dict, dates: list | None = None, trade: list | None = None) -> list[dict]:
-    from .check import verdicts
 
     rows = []
-    vs = verdicts(res)
-    for i, v in enumerate(vs):
+    for i, v, n in distinct(verdicts(res)):
         d = dates[i] if (dates and i < len(dates) and isinstance(dates[i], dict)) else None
         t = trade[i] if (trade and i < len(trade) and isinstance(trade[i], dict)) else None
-        date_str = "-"
-        if d:
-            if d.get("declared"):
-                ci = d.get("ci90_days")
-                ci_txt = f" (CI {ci[0]}..{ci[1]}d)" if isinstance(ci, list) and len(ci) == 2 else ""
-                date_str = f"{d.get('direction', 'break')} {d.get('date', '?')}{ci_txt}, p={_fmt_p(d.get('p'))}"
-            else:
-                date_str = f"no break (p={_fmt_p(d.get('p'))})"
-        trade_str = "-"
-        if t:
-            if not t.get("computable"):
-                trade_str = t.get("reason") or "not computable"
-            elif t.get("verdict") == "NOT ASSESSED":
-                trade_str = "NOT ASSESSED (no fresh holdout)"
-            elif not t.get("n_firings"):
-                trade_str = f"{t.get('verdict')} (n=0)"
-            else:
-                lo, hi = t.get("interval_bp") or [None, None]
-                trade_str = (
-                    f"{t.get('verdict')} (net {_fmt(t.get('net_bp'))} bp, "
-                    f"CI {_fmt(lo)}..{_fmt(hi)}, n={t.get('n_firings')})"
-                )
         rows.append({
-            "family": v["family"],
-            "pattern": v["pattern"],
+            "pattern": v["pattern"] + (f" ({n} variants)" if n > 1 else ""),
             "search_bits": _fmt(v["gain_bits_search"]),
             "unseen_bits": _fmt(v["gain_bits_unseen"]),
-            "p_null": v["p_null_text"] or "-",
-            "break_date": date_str,
-            "tradeable": trade_str,
+            "p_null": small(v["p_null"]) if v["p_null"] is not None else (v["p_null_text"] or "-"),
+            "break_date": date_text(d) if d else "-",
+            "tradeable": (trade_text(t, None) or "not tested, no holdout") if t else "-",
         })
     return rows
+
+
+def _span(meta: dict) -> str:
+    try:
+        n = (_utc(meta["end"]).normalize() - _utc(meta["start"]).normalize()).days + 1
+    except (KeyError, TypeError, ValueError):
+        n = meta.get("days", "?")
+    return f"{n} days, {meta.get('n_bars', 0):,} {bar_name(meta.get('bar_minutes'))} bars".replace("  ", " ")
+
+
+def _sd(fin) -> str:
+    return _fmt(float(np.sqrt(fin["var_bp2"]).mean() if "var_bp2" in fin else fin["sigma_bp"].mean()), 1)
 
 
 def render_markdown(
@@ -76,50 +61,49 @@ def render_markdown(
 ) -> str:
     """Render an audit-grade Markdown report for one scan result."""
     meta = res.get("world_meta") or {}
-    ver = res.get("engine_version", "1.3.0")
+    ver = res.get("engine_version", __version__)
     acc = res.get("accepted") or []
-    status = f"PASSED ({len(acc)})" if acc else "NOT SHOWN"
+    status = f"{len(distinct(verdicts(res)))} confirmed" if acc else "none confirmed"
     lines = [
-        f"# Market Theory Engine {ver} - Audit Report: {name}",
+        f"# Market Theory Engine {ver} | {name}",
         "",
-        f"**Verdict:** {status}",
+        f"**Patterns:** {status}",
         "",
-        "## Window & Data",
-        f"- **Range:** {meta.get('start', '?')} .. {meta.get('end', '?')}",
-        f"- **Span:** {meta.get('days', '?')} days, {meta.get('n_bars', 0):,} bars",
-        f"- **Search / Unseen Split:** search first 2/3, confirm last 1/3 (from `{res.get('search_end', '?')}`)",
+        "## Data",
+        f"- **Range:** {when(meta.get('start', '?'))} .. {when(meta.get('end', '?'))}",
+        f"- **Size:** {_span(meta)}",
+        f"- **Test:** search to {when(res.get('search_end', '?'))}, confirm on the unseen rest",
     ]
     if holdout:
         lines.append(
-            f"- **Fresh Tradeable Holdout:** {holdout.get('days')} days "
+            f"- **Holdout for costs:** {holdout.get('days')} days "
             f"({str(holdout.get('from', ''))[:10]} .. {str(holdout.get('to', ''))[:10]}, "
-            f"{holdout.get('bars', 0):,} bars unseen by the scan)"
+            f"{holdout.get('bars', 0):,} bars, not used by the search)"
         )
     bs = res.get("B_star") or {}
     if bs:
-        lines.append("- **Selected Baseline (B*):** " + ", ".join(f"`{k}={v}`" for k, v in sorted(bs.items())))
+        lines.append("- **Comparison model:** " + ", ".join(f"`{k}={v}`" for k, v in sorted(bs.items())))
 
-    lines += ["", "## Confirmed Mechanisms"]
+    lines += ["", "## Patterns"]
     rows = _mechanism_rows(res, dates=dates, trade=trade)
     if rows:
         lines += [
-            "| Family | Pattern | Search Gain (bits) | Unseen Gain (bits) | Null p | Break Date | Tradeable |",
-            "|---|---|---:|---:|---|---|---|",
+            "| Pattern | p | Unseen, bits | Search, bits | Start or stop | After costs |",
+            "|---|---:|---:|---:|---|---|",
         ]
         for r in rows:
             lines.append(
-                f"| {r['family']} | {r['pattern']} | {r['search_bits']} | {r['unseen_bits']} | "
-                f"{r['p_null']} | {r['break_date']} | {r['tradeable']} |"
+                f"| {r['pattern']} | {r['p_null']} | {r['unseen_bits']} | {r['search_bits']} | "
+                f"{r['break_date']} | {r['tradeable']} |"
             )
     else:
         lines.append(
-            "No pattern in the engine's vocabulary passed both the scrambled-copy null and the "
-            "unseen-part confirmation check. This is not proof that no pattern exists."
+            "None confirmed. Smaller patterns can still exist."
         )
 
     lbits = res.get("ladder_bits") or {}
     if any(isinstance(v, dict) and v for v in lbits.values()):
-        lines += ["", "## Baseline MDL Ladder (Lower Bits = Better)", "| Factor | Member | Code Length (bits) |", "|---|---|---:|"]
+        lines += ["", "## Comparison models (fewer bits = better; r = price, f = order flow)", "| Series | Model | Bits |", "|---|---|---:|"]
         for fac in sorted(lbits):
             d = lbits[fac]
             if not isinstance(d, dict):
@@ -132,17 +116,17 @@ def render_markdown(
         if len(fin):
             lines += [
                 "",
-                "## Prequential Density Forecast Summary",
-                f"- **Scored Bars:** {len(fin):,}",
-                f"- **Mean Scale (sigma):** {_fmt(float(fin['sigma_bp'].mean()), 2)} bp",
-                f"- **Median Tail dof:** {_fmt(float(fin['dof'].median()), 2)}",
+                "## Risk forecast",
+                f"- **Bars forecast from the past only:** {len(fin):,}",
+                f"- **Average sd:** {_sd(fin)} bp",
+                f"- **Tail dof (median):** {_fmt(float(fin['dof'].median()), 1)}",
             ]
 
     if panel is not None and isinstance(panel, dict):
         best = panel.get("best") or {}
         lines += [
             "",
-            "## Panel Forced-Unwind Check",
+            "## Forced seller",
             f"- **Detected:** {panel.get('detected')}",
             f"- **Best Window:** days={best.get('n_days', '-')}, start={best.get('start_day', '-')}, "
             f"unwind={_fmt(best.get('unwind_bits'))} bits, shock={_fmt(best.get('shock_bits'))} bits, "
@@ -151,10 +135,10 @@ def render_markdown(
 
     lines += [
         "",
-        "## Method Notes & Limits",
-        "- Strictly causal return forecasting: contemporaneous order flow is never used to predict same-bar returns.",
-        "- A pass means unlikely to be chance in this window and held on the unseen last third; it is not proof the pattern will continue.",
-        "- Tradeable labels depend on the stated round-trip cost assumption (spread + fees + slippage) and require a fresh holdout after the scan window.",
+        "## Notes",
+        "- Confirmed = unlikely to be chance, and it held on the unseen part. It can stop at any time.",
+        "- Forecasts use past bars only.",
+        "- The cost is one flat number for spread, fees and slippage.",
         "- Research software, not investment advice.",
     ]
     return "\n".join(lines) + "\n"
@@ -172,34 +156,30 @@ def render_html(
     """Render a standalone offline HTML audit report (zero external CDN assets)."""
     esc = html.escape
     meta = res.get("world_meta") or {}
-    ver = str(res.get("engine_version", "1.3.0"))
+    ver = str(res.get("engine_version", __version__))
     acc = res.get("accepted") or []
     badge_cls = "pass" if acc else "none"
-    badge_txt = f"PASSED ({len(acc)})" if acc else "NOT SHOWN"
+    badge_txt = f"{len(distinct(verdicts(res)))} confirmed" if acc else "none confirmed"
     rows = _mechanism_rows(res, dates=dates, trade=trade)
 
     mech_html = (
-        "<p class='muted'>No pattern in the engine's vocabulary passed both the scrambled-copy null and the "
-        "unseen-part confirmation check. Not proof that no pattern exists.</p>"
+        "<p class='muted'>None confirmed. Smaller patterns can still exist.</p>"
     )
     if rows:
         trs = []
         for r in rows:
             trs.append(
                 "<tr>"
-                f"<td><code>{esc(r['family'])}</code></td>"
                 f"<td>{esc(r['pattern'])}</td>"
-                f"<td class='num'>{esc(r['search_bits'])}</td>"
-                f"<td class='num'>{esc(r['unseen_bits'])}</td>"
-                f"<td>{esc(r['p_null'])}</td>"
+                + "".join(f"<td class='num'>{esc(r[k])}</td>" for k in ("p_null", "unseen_bits", "search_bits")) +
                 f"<td>{esc(r['break_date'])}</td>"
                 f"<td>{esc(r['tradeable'])}</td>"
                 "</tr>"
             )
         mech_html = (
             "<table><thead><tr>"
-            "<th>Family</th><th>Pattern</th><th class='num'>Search (bits)</th>"
-            "<th class='num'>Unseen (bits)</th><th>Null p</th><th>Break Date</th><th>Tradeable</th>"
+            "<th>Pattern</th><th class='num'>p</th>"
+            "<th class='num'>Unseen, bits</th><th class='num'>Search, bits</th><th>Start or stop</th><th>After costs</th>"
             "</tr></thead><tbody>" + "".join(trs) + "</tbody></table>"
         )
 
@@ -214,9 +194,9 @@ def render_html(
             for mem, val in sorted(d.items(), key=lambda kv: kv[1]):
                 ltrs.append(f"<tr><td>{esc(fac)}</td><td><code>{esc(mem)}</code></td><td class='num'>{esc(_fmt(val, 1))}</td></tr>")
         ladder_html = (
-            "<section><h2>Baseline MDL Ladder</h2>"
-            "<p class='muted'>Lower prequential code length (bits) is better.</p>"
-            "<table><thead><tr><th>Factor</th><th>Member</th><th class='num'>Bits</th></tr></thead>"
+            "<section><h2>Comparison models</h2>"
+            "<p class='muted'>Fewer bits = better; r = price, f = order flow.</p>"
+            "<table><thead><tr><th>Series</th><th>Model</th><th class='num'>Bits</th></tr></thead>"
             "<tbody>" + "".join(ltrs) + "</tbody></table></section>"
         )
 
@@ -225,11 +205,11 @@ def render_html(
         fin = fc[np.isfinite(fc["sigma_bp"])]
         if len(fin):
             fc_html = (
-                "<section><h2>Prequential Density Forecast</h2>"
+                "<section><h2>Risk forecast</h2>"
                 "<div class='grid'>"
-                f"<div class='card'><span class='lbl'>Scored Bars</span><strong>{len(fin):,}</strong></div>"
-                f"<div class='card'><span class='lbl'>Mean Scale</span><strong>{esc(_fmt(float(fin['sigma_bp'].mean()), 2))} bp</strong></div>"
-                f"<div class='card'><span class='lbl'>Median dof</span><strong>{esc(_fmt(float(fin['dof'].median()), 2))}</strong></div>"
+                f"<div class='card'><span class='lbl'>Bars forecast from the past only</span><strong>{len(fin):,}</strong></div>"
+                f"<div class='card'><span class='lbl'>Average sd</span><strong>{_sd(fin)} bp</strong></div>"
+                f"<div class='card'><span class='lbl'>Tail dof (median)</span><strong>{esc(_fmt(float(fin['dof'].median()), 1))}</strong></div>"
                 "</div></section>"
             )
 
@@ -237,7 +217,7 @@ def render_html(
     if panel is not None and isinstance(panel, dict):
         best = panel.get("best") or {}
         panel_html = (
-            "<section><h2>Panel Forced-Unwind Check</h2>"
+            "<section><h2>Forced seller</h2>"
             f"<p>Detected: <strong>{esc(str(panel.get('detected')))}</strong> | "
             f"Best window: n_days={esc(str(best.get('n_days', '-')))} | "
             f"unwind={esc(_fmt(best.get('unwind_bits')))} bits | "
@@ -248,7 +228,7 @@ def render_html(
     holdout_li = ""
     if holdout:
         holdout_li = (
-            f"<div><span class='lbl'>Fresh Holdout</span>"
+            f"<div><span class='lbl'>Holdout for costs</span>"
             f"<strong>{esc(str(holdout.get('days')))} days ({esc(str(holdout.get('from', ''))[:10])} .. "
             f"{esc(str(holdout.get('to', ''))[:10])})</strong></div>"
         )
@@ -288,32 +268,31 @@ def render_html(
 <main>
   <header>
     <div>
-      <div class="lbl">Market Theory Engine {esc(ver)} · Audit Report</div>
+      <div class="lbl">Market Theory Engine {esc(ver)}</div>
       <h1>{esc(name)}</h1>
     </div>
     <span class="badge {badge_cls}">{esc(badge_txt)}</span>
   </header>
   <section>
-    <h2>Window &amp; Baseline</h2>
+    <h2>Data</h2>
     <div class="grid">
-      <div><span class="lbl">Range</span><strong>{esc(str(meta.get('start', '?'))[:19])} .. {esc(str(meta.get('end', '?'))[:19])}</strong></div>
-      <div><span class="lbl">Span</span><strong>{esc(str(meta.get('days', '?')))} days · {meta.get('n_bars', 0):,} bars</strong></div>
-      <div><span class="lbl">Confirm Split</span><strong>from {esc(str(res.get('search_end', '?'))[:19])}</strong></div>
-      <div><span class="lbl">Baseline B*</span><strong><code>{esc(bs_str)}</code></strong></div>
+      <div><span class="lbl">Range</span><strong>{esc(when(meta.get('start', '?')))} .. {esc(when(meta.get('end', '?')))}</strong></div>
+      <div><span class="lbl">Size</span><strong>{esc(_span(meta))}</strong></div>
+      <div><span class="lbl">Unseen part</span><strong>from {esc(when(res.get('search_end', '?')))}</strong></div>
+      <div><span class="lbl">Comparison model</span><strong><code>{esc(bs_str)}</code></strong></div>
       {holdout_li}
     </div>
   </section>
   <section>
-    <h2>Confirmed Mechanisms</h2>
+    <h2>Patterns</h2>
     {mech_html}
   </section>
-  {ladder_html}
   {fc_html}
+  {ladder_html}
   {panel_html}
   <footer>
-    Strictly causal return forecasting (contemporaneous flow never predicts same-bar returns).
-    A pass means unlikely to be chance in this window and held on the unseen last third; it is not proof the pattern will continue.
-    Tradeable verdicts depend on the stated round-trip cost assumption and require a fresh holdout after the scan window.
+    Confirmed = unlikely to be chance, and it held on the unseen part. It can stop at any time. Forecasts use past bars only.
+    The cost is one flat number for spread, fees and slippage.
     Research software, not investment advice.
   </footer>
 </main>

@@ -11,9 +11,11 @@ import pathlib
 import numpy as np
 import pandas as pd
 
+from .intake import read_text, tidy
 from .config import DEFAULT_DAYS, MIN_DAYS, PRESAMPLE_DAYS
 
 ZONES = {"NY": "America/New_York", "LON": "Europe/London"}
+TABLES = (".parquet", ".pq", ".csv", ".tsv", ".txt")
 TS_NAMES = ("ts", "timestamp", "time", "datetime", "date")
 BASE_STEP_SEC = 300  # 5-minute canonical grid
 
@@ -55,17 +57,51 @@ def _local_tod(grid: pd.DatetimeIndex, tz: str) -> np.ndarray:
 
 def _read_any(data) -> tuple[pd.DataFrame, str]:
     if isinstance(data, pd.DataFrame):
-        return data.copy(), "data"
-    path = pathlib.Path(data)
-    if not path.exists():
-        raise FileNotFoundError(f"data file not found: {path}")
-    suffix = path.suffix.lower()
-    if suffix in (".parquet", ".pq"):
-        return pd.read_parquet(path), path.stem
-    if suffix in (".csv", ".tsv", ".txt"):
-        sep = "\t" if suffix == ".tsv" else ","
-        return pd.read_csv(path, sep=sep), path.stem
-    raise ValueError(f"unsupported data file type: {suffix} (use .parquet or .csv)")
+        return tidy(data), "data"
+    if not isinstance(data, (str, pathlib.Path)):
+        raise TypeError(f"data must be a table (DataFrame) or the path of a file, not {type(data).__name__}")
+    path = table_path(data)
+    if path.suffix.lower() in (".parquet", ".pq"):
+        try:
+            df, notes = pd.read_parquet(path), None
+        except (ValueError, OSError) as e:                      # pyarrow errors belong to both kinds
+            raise ValueError(f"{path.name}: not a readable parquet file") from e
+    else:
+        try:
+            df, notes = read_text(path)
+        except pd.errors.ParserError as e:
+            raise ValueError(f"{path.name}: not a readable table ({str(e).strip().splitlines()[-1]})") from e
+    return tidy(df, notes), path.stem
+
+
+def table_path(source, hint: str = "coin symbols work with mte check only") -> pathlib.Path:
+    """The path of a table file, or one clear sentence why it cannot be used."""
+    p = pathlib.Path(source)
+    if not p.exists():
+        raise FileNotFoundError(f"file not found: {p}" + ("" if p.suffix else f"; {hint}"))
+    if p.is_dir():
+        raise ValueError(f"no .csv or .parquet file in folder {p}")
+    if p.suffix.lower() not in TABLES:
+        raise ValueError(f"{p.name}: not a .csv, .tsv or .parquet file")
+    return p
+
+
+def _join(work: pd.DataFrame) -> pd.DataFrame:
+    """Bars below five minutes -> 5-minute bars, each named by its start."""
+    g = work["ts"].dt.floor("5min")
+    how = {c: "last" for c in work.columns if c != "ts"}
+    how.update({c: f for c, f in (("open", "first"), ("high", "max"), ("low", "min")) if c in how})
+    w = work.assign(_w=work["volume"].where(work["flow"].notna(), np.nan).fillna(0.0), ret=np.log1p(work["ret"]) if "ret" in work else np.nan)
+    w["_f"] = w["_w"] * w["flow"].fillna(0.0)
+    out = w.groupby(g).agg(how | {"ret": "last"})
+    s = w.groupby(g)[["_w", "_f", "volume", "ret"]].sum(min_count=1)
+    out["volume"] = s["volume"]
+    out["flow"] = (s["_f"] / s["_w"].where(s["_w"] > 0)).fillna(w.groupby(g)["flow"].mean())
+    if "ret" in work:
+        out["ret"] = np.expm1(s["ret"])
+    else:
+        out = out.drop(columns="ret")
+    return out.rename_axis("ts").reset_index()[list(work.columns)]
 
 
 @dataclass
@@ -143,22 +179,30 @@ class MarketStream:
         )
 
 
+def _names(df: pd.DataFrame) -> str:
+    c = [str(x) for x in df.columns]
+    return ", ".join(c[:8]) + (" ..." if len(c) > 8 else "")
+
+
 def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool = True) -> tuple[pd.DataFrame, dict]:
     """Validate and standardize a market table into canonical UTC columns."""
+    if days is not None and int(days) < 1:
+        raise ValueError(f"days must be 1 or more, not {days}")
     df, name = _read_any(data)
+    notes = list(df.attrs.get("notes", []))
     if df.empty:
-        raise ValueError("data is empty")
+        raise ValueError("the table has no rows")
     cols = {str(c).strip().lower(): c for c in df.columns}
     ts_c = next((cols[k] for k in TS_NAMES if k in cols), None)
     close_c = cols.get("close")
     ret_c = cols.get("ret")
     if ts_c is None:
-        raise ValueError("data needs a timestamp column: ts (or timestamp/time/datetime/date)")
+        raise ValueError(f"no time column; name it ts, time or date (found: {_names(df)})")
     if close_c is None and ret_c is None:
-        raise ValueError("data needs a close column (or a ret column)")
+        raise ValueError(f"no price column; name it close (found: {_names(df)})")
     ts = pd.to_datetime(df[ts_c], utc=True, errors="coerce")
     if ts.isna().any():
-        raise ValueError("timestamps contain missing or unreadable values; expected UTC timestamps")
+        raise ValueError(f"{int(ts.isna().sum())} times are not readable, for example {str(df[ts_c][ts.isna()].iloc[0])!r}; write them like 2024-01-31 14:05 (UTC)")
     work = pd.DataFrame({"ts": ts.to_numpy()})
     work["close"] = (
         pd.to_numeric(df[close_c], errors="coerce").astype(float).to_numpy()
@@ -182,6 +226,8 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
         if (lc.startswith(("cal_", "x_")) or lc == "caldays") and lc not in work.columns:
             work[lc] = pd.to_numeric(df[c], errors="coerce").astype(float).to_numpy()
 
+    if not np.isfinite(work["close"] if not has_ret else work["ret"]).any():
+        raise ValueError("no usable price in the table")
     work = work.sort_values("ts").drop_duplicates("ts", keep="last").reset_index(drop=True)
     ts_idx = pd.DatetimeIndex(work["ts"])
     ts_idx = ts_idx.tz_convert("UTC") if ts_idx.tz is not None else ts_idx.tz_localize("UTC")
@@ -193,33 +239,36 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
     else:
         bar_min = 5.0
     if bar_min < 5.0 - 1e-9:
-        raise ValueError(
-            f"bars are {bar_min:g} minutes apart; the engine needs 5-minute bars or coarser "
-            "(resample first, e.g. df.resample('5min', on='ts').agg(...))"
-        )
+        work = _join(work)
+        ts_idx = pd.DatetimeIndex(work["ts"])
+        notes.append(f"{f'{bar_min:g}-minute' if bar_min >= 1 else f'{60 * bar_min:g}-second'} bars are joined to 5-minute bars")
+        gaps = np.diff(to_epoch_sec(ts_idx))
+        bar_min = float(np.median(gaps)) / 60.0 if gaps.size else 5.0
     if abs(bar_min / 5.0 - round(bar_min / 5.0)) > 1e-6:
-        raise ValueError(f"bar spacing {bar_min:g} minutes is not a multiple of 5 minutes")
+        raise ValueError(f"bars are {bar_min:g} minutes apart; use a multiple of 5 minutes")
     off = (ts_idx.second != 0) | (ts_idx.minute % 5 != 0)
-    if off.any():
-        raise ValueError(
-            f"{int(off.sum())} timestamps are not on a 5-minute mark (e.g. {ts_idx[off][0]}); "
-            "use bar start times on :00, :05, ... (floor them with ts.dt.floor('5min'))"
-        )
+    if off.any():                                       # for example closing times such as 14:04:59
+        low = ts_idx.floor("5min")
+        if not low.is_unique:
+            raise ValueError(f"{int(off.sum())} times are not on a 5-minute mark, for example {ts_idx[off][0]}; use the start time of each bar")
+        notes.append(f"{int(off.sum())} times such as {str(ts_idx[off][0])[:19]} are moved down to the 5-minute mark")
+        ts_idx = low
+        work["ts"] = ts_idx
     if not has_ret:
         work["ret"] = work["close"].pct_change(fill_method=None)
 
     if days is not None:
         last_day = ts_idx.max().normalize()
         start = last_day - pd.Timedelta(days=int(days) - 1)
+        if int(days) == DEFAULT_DAYS and ts_idx.min() < start - pd.Timedelta(days=1):
+            notes.append(f"the table starts on {ts_idx.min().date()}; the last {int(days)} days are used, --days N uses more")
         work = work.loc[work["ts"] >= start].reset_index(drop=True)
         ts_idx = pd.DatetimeIndex(work["ts"])
 
     n_days = int(day_index_from_ts(ts_idx).size and np.unique(day_index_from_ts(ts_idx)).size)
     if enforce_min_days and n_days < MIN_DAYS:
-        raise ValueError(
-            f"only {n_days} days of data in the window; the engine needs at least {MIN_DAYS} days "
-            "(use more history or a larger days=)"
-        )
+        cut = f" in the last {int(days)} days" if days is not None and int(days) < MIN_DAYS else ""
+        raise ValueError(f"only {n_days} day{'s' if n_days != 1 else ''} of data{cut}; at least {MIN_DAYS} are needed")
     base = ["ts", "close", "ret", "flow", "volume", "oi"]
     work = work[base + [c for c in work.columns if c not in base]]
     meta = {
@@ -229,8 +278,27 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
         "n_bars": int(len(work)),
         "bar_minutes": round(bar_min, 3),
         "days": int(days) if days is not None else n_days,
+        "notes": notes,
     }
     return work, meta
+
+
+def _usual_count(ts: pd.DatetimeIndex, last_day: pd.Timestamp) -> bool:
+    """True when the last day holds as many bars as a usual day (the clocks of an exchange move against UTC)."""
+    old = ts[ts < last_day]
+    n = pd.Series(1, index=old.normalize()).groupby(level=0).size().iloc[-20:]
+    return bool(len(n)) and int((ts >= last_day).sum()) >= float(n.median())
+
+
+def _usual_last_bar(ts: pd.DatetimeIndex, last_day: pd.Timestamp) -> pd.Timedelta:
+    """Time of day of the last bar on a normal day: the median of the 20 days before the last one. The last day of a
+    table is complete when it reaches this bar (23:55 for 5-minute bars around the clock, 23:00 for hourly bars)."""
+    old = ts[ts < last_day]
+    if not len(old):
+        return pd.Timedelta(hours=23, minutes=55)
+    day = old.normalize()
+    end = pd.Series(old - day).groupby(np.asarray(day.asi8)).max().iloc[-20:]
+    return end.sort_values().iloc[len(end) // 2]
 
 
 def build_stream(
@@ -266,7 +334,7 @@ def build_stream(
         presample = np.arange(grid.size) < min(max(10, presample_days), max(10, grid.size // 6))
     else:
         d0, d1 = ts.min().normalize(), ts.max().normalize()
-        if not keep_incomplete_last_day and ts.max() < d1 + pd.Timedelta(hours=23, minutes=55):
+        if not keep_incomplete_last_day and ts.max() < d1 + _usual_last_bar(ts, d1) and not _usual_count(ts, d1):
             # Only drop incomplete last day when at least 1 complete day remains
             if d1 > d0:
                 d1 = d1 - pd.Timedelta(days=1)

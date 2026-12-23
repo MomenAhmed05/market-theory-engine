@@ -9,122 +9,111 @@ import sys
 import numpy as np
 import pandas as pd
 
-from . import api
-
-
-def _gain_of(item: dict) -> float | None:
-    for k in ("G", "I_exact", "G_exact", "S"):
-        v = item.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            return float(v)
-    return None
-
-
-def _p_of(item: dict) -> float | None:
-    for k in ("p", "p_first_step_null", "p_state"):
-        v = item.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            return float(v)
-    return None
-
-
-def _scan_summary(res: dict) -> str:
-    meta = res.get("world_meta", {})
-    out = [
-        f"Market Theory Engine {res.get('engine_version', api.__version__)}",
-        f"data: {meta.get('world', '?')}   {meta.get('days', '?')} days   {meta.get('n_bars', '?'):,} bars"
-        f"   {meta.get('start', '?')} .. {meta.get('end', '?')}",
-    ]
-    bs = res.get("B_star", {})
-    if bs:
-        out.append("baseline: " + "  ".join(f"{k}={v}" for k, v in sorted(bs.items())))
-    acc = res.get("accepted", []) or []
-    out.append("")
-    if acc:
-        out.append(f"Confirmed mechanisms ({len(acc)}):")
-        for i, item in enumerate(acc, 1):
-            g, p = _gain_of(item), _p_of(item)
-            detail = []
-            if g is not None:
-                detail.append(f"gain {g:.2f} bits")
-            if p is not None:
-                detail.append(f"p = {p:.4g}")
-            tail = ("   " + ", ".join(detail)) if detail else ""
-            out.append(f"  {i}. [{item.get('family', '?')}] {api.describe(item)}{tail}")
-    else:
-        out.append("No confirmed mechanism in this window.")
-    fams = res.get("families") or {}
-    if fams:
-        parts = []
-        for fam, rec in fams.items():
-            if fam.startswith("_"):
-                continue
-            if isinstance(rec, dict):
-                ok = rec.get("accepted")
-                if isinstance(ok, list):
-                    ok = bool(ok)
-                parts.append(f"{fam}:{'accepted' if ok else 'none'}")
-        if parts:
-            out.append("")
-            out.append("families: " + "  ".join(parts))
-    return "\n".join(out)
+from . import api, view
+from .stream import table_path
 
 
 def _load_panel(path_str: str):
     p = pathlib.Path(path_str)
     if not p.exists():
-        raise FileNotFoundError(p)
+        raise FileNotFoundError(f"file not found: {p}")
     suf = p.suffix.lower()
-    if suf == ".npy":
-        return np.load(p)
-    if suf == ".npz":
-        z = np.load(p)
-        key = "panel" if "panel" in z.files else z.files[0]
-        return z[key]
-    if suf in (".parquet", ".pq"):
-        return pd.read_parquet(p).to_numpy(dtype=np.float64)
-    if suf in (".csv", ".tsv"):
-        return pd.read_csv(p, sep="\t" if suf == ".tsv" else ",").to_numpy(dtype=np.float64)
-    raise ValueError(f"unsupported panel file type: {suf}")
+    if suf not in (".npy", ".npz", ".parquet", ".pq", ".csv", ".tsv"):
+        raise ValueError(f"{p.name}: not a .npy, .npz, .parquet or .csv file")
+    if suf in (".npy", ".npz"):
+        try:
+            z = np.load(p)
+            a = z[("panel" if "panel" in z.files else z.files[0])] if suf == ".npz" else z
+            return np.asarray(a, dtype=np.float64)
+        except (ValueError, TypeError, IndexError, OSError) as e:
+            raise ValueError(f"{p.name}: not a table of numbers") from e
+    try:
+        d = pd.read_parquet(p) if suf in (".parquet", ".pq") else pd.read_csv(p, sep="\t" if suf == ".tsv" else ",")
+    except (ValueError, OSError) as e:
+        raise ValueError(f"{p.name}: not a readable table") from e
+    if d.shape[1] > 1 and not pd.api.types.is_numeric_dtype(d.iloc[:, 0]):
+        d = d.iloc[:, 1:]                                # the first column holds the times
+    bad = [str(c) for c in d.columns if not pd.api.types.is_numeric_dtype(d[c])]
+    if bad:
+        raise ValueError(f"{p.name}: column {bad[0]!r} is not numeric")
+    return d.to_numpy(dtype=np.float64)
 
 
-def main(argv=None) -> int:
+def _generator_table(path) -> tuple[pd.DataFrame, list[str]]:
+    """Times and prices in order, or one sentence why no artificial market can be made."""
+    from .stream import TS_NAMES, _names, _read_any
+
+    df, _ = _read_any(path)
+    low = {str(c).strip().lower(): c for c in df.columns}
+    t = next((low[k] for k in TS_NAMES if k in low), None)
+    if t is None or "close" not in low:
+        raise ValueError(f"needs a time column (ts) and a price column (close); found: {_names(df)}")
+    ts = pd.to_datetime(df[t], utc=True, errors="coerce")
+    if ts.isna().any():
+        raise ValueError(f"{int(ts.isna().sum())} times are not readable, for example {str(df[t][ts.isna()].iloc[0])!r}")
+    d = df.rename(columns={t: "ts", low["close"]: "close"}).assign(ts=ts).sort_values("ts", kind="stable").drop_duplicates("ts", keep="last")
+    d["close"] = pd.to_numeric(d["close"], errors="coerce")
+    c = d["close"].dropna()
+    if len(c) < 50:
+        raise ValueError(f"only {len(c)} prices; at least 50 are needed")
+    if c.max() == c.min():
+        raise ValueError("the price never changes")
+    return d.reset_index(drop=True), list(df.attrs.get("notes", []))
+
+
+def _findings(path: str) -> dict:
+    try:
+        d = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        d = None
+    if not isinstance(d, dict) or not isinstance(d.get("accepted"), list):
+        raise ValueError(f"{path}: not a findings file of mte scan")
+    return d
+
+
+def _at_least(args, name: str, low: float) -> None:
+    x = getattr(args, name, None)
+    if x is not None and not x >= low:                   # also catches "nan"
+        raise ValueError(f"--{name.replace('_', '-')} must be {low:g} or more, not {x:g}")
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mte",
-        description="Market Theory Engine v1.3: mechanism discovery, forecasting, break dating, panel unwind, and simulation.",
+        prog="mte", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=view.GLOSSARY,
+        description="Market Theory Engine: finds patterns in a market, tests them on unseen data and forecasts risk.",
     )
     parser.add_argument("--version", action="version", version=f"market-theory-engine {api.__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    pc = sub.add_parser("check", help="one command: data -> plain-English verdicts + card + optional reports")
+    pc = sub.add_parser("check", help="all in one: patterns, risk, card and reports")
     pc.add_argument("source", help="Binance symbol (e.g. BTCUSDT) or a .parquet / .csv file")
     pc.add_argument("--market", default="um", choices=["um", "spot"])
-    pc.add_argument("--start", help="UTC start date, symbol mode")
-    pc.add_argument("--end", help="UTC end date, exclusive, symbol mode")
+    pc.add_argument("--start", help="first day (UTC)")
+    pc.add_argument("--end", help="day after the last day (UTC)")
     pc.add_argument("--days", type=int, default=None)
     pc.add_argument("-o", "--out", default="mte_check_out")
     pc.add_argument("--no-card", action="store_true")
-    pc.add_argument("--cost-bp", type=float, default=None, dest="cost_bp")
-    pc.add_argument("--holdout-days", type=int, default=None, dest="holdout_days")
-    pc.add_argument("--date", action="store_true", help="also date structural breaks for accepted programs")
+    pc.add_argument("--cost-bp", type=float, default=None, dest="cost_bp", help="round-trip cost in bp; needs --holdout-days for a verdict")
+    pc.add_argument("--holdout-days", type=int, default=None, dest="holdout_days", help="keep the last N days to test each pattern after costs")
+    pc.add_argument("--date", action="store_true", help="also find the start or stop day of each pattern")
     pc.add_argument("--segment-selective", action="store_true", dest="segment_selective",
-                    help="run segment-selective clock acceptance if full-window scan finds nothing")
-    pc.add_argument("--report", action="store_true", help="also write standalone Markdown and HTML audit reports")
+                    help="with no pattern in the full history, look for one in a part of it")
+    pc.add_argument("--report", action="store_true", help="also write a Markdown and an HTML report")
 
-    ps = sub.add_parser("scan", help="discover mechanisms in a 5-minute market table")
+    ps = sub.add_parser("scan", help="find patterns only")
     ps.add_argument("data", help=".parquet or .csv with columns ts, close and optional ret, flow, volume, oi")
     ps.add_argument("--days", type=int, default=api.DEFAULT_DAYS)
     ps.add_argument("-o", "--out", default=None)
-    ps.add_argument("--oov", action="store_true", help="also run opt-in Residual OOV 2.0")
-    ps.add_argument("--families", default=None, help="comma-separated subset of discovery families")
+    ps.add_argument("--oov", action="store_true", help="also search rules on your own columns")
+    ps.add_argument("--families", default=None, help="comma-separated rule families, for tests")
 
-    pf = sub.add_parser("forecast", help="per-bar conditional Student-t density forecast")
+    pf = sub.add_parser("forecast", help="forecast the range of each next bar")
     pf.add_argument("data")
     pf.add_argument("--days", type=int, default=api.DEFAULT_DAYS)
     pf.add_argument("--horizons", default="", help="comma-separated multi-step variance horizons (e.g. 12,288)")
     pf.add_argument("-o", "--out", default=None)
 
-    pd_ = sub.add_parser("date", help="date start/stop structural breaks for accepted or segment-selected programs")
+    pd_ = sub.add_parser("date", help="find the day on which a pattern started or stopped")
     pd_.add_argument("data")
     pd_.add_argument("--findings", default=None, help="existing findings JSON from mte scan")
     pd_.add_argument("--days", type=int, default=api.DEFAULT_DAYS)
@@ -132,115 +121,135 @@ def main(argv=None) -> int:
     pd_.add_argument("--segment-selective", action="store_true", dest="segment_selective")
     pd_.add_argument("-o", "--out", default=None)
 
-    pp = sub.add_parser("panel", help="detect latent forced-unwind factor across an asset panel")
+    pp = sub.add_parser("panel", help="find a hidden forced seller in a panel of markets")
     pp.add_argument("path", help=".npy / .npz / .parquet / .csv panel array")
     pp.add_argument("--max-days", type=int, default=5, dest="max_days")
     pp.add_argument("--hours-per-day", type=int, default=6, dest="hours_per_day")
     pp.add_argument("--raw-returns", action="store_true", dest="raw_returns",
-                    help="treat input as raw returns and standardize causally before scoring")
+                    help="the file holds raw returns, not standardized ones")
     pp.add_argument("-o", "--out", default=None)
 
-    pg = sub.add_parser("generate", help="fit the synthetic market generator and simulate a return path")
+    pg = sub.add_parser("generate", help="make an artificial market that behaves like yours")
     pg.add_argument("data")
     pg.add_argument("--n-bars", type=int, default=None, dest="n_bars")
     pg.add_argument("--seed", type=int, default=1)
     pg.add_argument("-o", "--out", default=None)
 
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None) -> int:
+    for s in (sys.stdout, sys.stderr):                   # a Windows console or pipe cannot print every file name
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(errors="replace")
+    args = _parser().parse_args(argv)
+    try:
+        for name, low in (("days", 1), ("cost_bp", 0), ("holdout_days", 1), ("n_bars", 1), ("seed", 0), ("max_days", 1), ("hours_per_day", 1)):
+            _at_least(args, name, low)
+        return _run(args)
+    except (ValueError, OSError) as e:                   # wrong input: one sentence, no traceback
+        gone = isinstance(e, FileNotFoundError) and e.filename
+        print(f"mte {args.command}: " + (f"file not found: {e.filename}" if gone else str(e)), file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print(f"mte {args.command}: stopped", file=sys.stderr)
+        return 130
+
+
+def _run(args) -> int:
     if args.command == "check":
         from . import check
 
-        try:
-            rec = check.check(
-                args.source, args.market, args.start, args.end, args.days, args.out,
-                card=not args.no_card, cost_bp=args.cost_bp, holdout_days=args.holdout_days,
-                run_date=args.date, segment_selective=args.segment_selective, report=args.report,
-            )
-        except (ValueError, FileNotFoundError) as e:
-            print(f"mte check: {e}", file=sys.stderr)
-            return 2
+        rec = check.check(
+            args.source, args.market, args.start, args.end, args.days, args.out,
+            card=not args.no_card, cost_bp=args.cost_bp, holdout_days=args.holdout_days,
+            run_date=args.date, segment_selective=args.segment_selective, report=args.report,
+        )
         print(rec["summary"])
-        print("\nWrote: " + "  ".join(rec["paths"].values()))
+        print(view.saved(rec["paths"].values()))
         return 0
 
-    stem = pathlib.Path(args.data).stem if hasattr(args, "data") and not isinstance(args.data, pd.DataFrame) else "data"
+    stem = "data"
+    if hasattr(args, "data"):
+        table_path(args.data)
+        stem = pathlib.Path(args.data).stem
 
     if args.command == "scan":
+        out = view.out_file(args.out or f"{stem}_findings.json")
         fams = [f.strip() for f in args.families.split(",") if f.strip()] if args.families else None
+        if fams == []:
+            raise ValueError("--families names no rule family")
         res = api.scan(args.data, days=args.days, families=fams, oov=True if args.oov else None)
-        out = pathlib.Path(args.out) if args.out else pathlib.Path(f"{stem}_findings.json")
         out.write_text(json.dumps(res, indent=1), encoding="utf-8")
-        print(_scan_summary(res))
-        print(f"\nWrote findings to {out}")
+        print("\n".join(view.head("scan", stem, res.get("world_meta") or {}, res.get("search_end")) + view.patterns(res)))
+        print(view.saved([out]))
         return 0
 
     if args.command == "forecast":
-        hz = tuple(int(h.strip()) for h in args.horizons.split(",") if h.strip())
+        out = view.out_file(args.out or f"{stem}_forecast.parquet", (".parquet", ".csv"))
+        try:
+            hz = tuple(int(h.strip()) for h in args.horizons.split(",") if h.strip())
+        except ValueError:
+            raise ValueError(f"--horizons needs whole numbers of bars such as 12,288, not {args.horizons}") from None
         fc = api.forecast(args.data, days=args.days, horizons=hz)
-        out = pathlib.Path(args.out) if args.out else pathlib.Path(f"{stem}_forecast.parquet")
         if out.suffix.lower() == ".csv":
             fc.to_csv(out, index=False)
         else:
             fc.to_parquet(out, index=False)
-        fin = fc[np.isfinite(fc["sigma_bp"])]
-        print(f"Market Theory Engine {api.__version__}")
-        print(f"data: {stem}   {len(fc):,} bars   {fc['ts'].min()} .. {fc['ts'].max()}")
-        if len(fin):
-            print(f"forecast bars: {len(fin):,}   mean sigma {fin['sigma_bp'].mean():.2f} bp   median dof {fin['dof'].median():.1f}")
-        else:
-            print("forecast bars: 0 (no scorable bars)")
-        print(f"Wrote forecast to {out}")
+        step = pd.to_datetime(fc["ts"], utc=True).diff().median().total_seconds() / 60
+        meta = {"start": fc["ts"].min(), "end": fc["ts"].max(), "n_bars": len(fc), "bar_minutes": step,
+                "notes": api.prepare(args.data, days=args.days)[1]["notes"]}
+        print("\n".join(view.head("forecast", stem, meta) + view.risk(fc)))
+        print(view.saved([out]))
         return 0
 
     if args.command == "date":
-        findings = json.loads(pathlib.Path(args.findings).read_text(encoding="utf-8")) if args.findings else None
+        out = view.out_file(args.out or f"{stem}_dates.json")
+        if not 0.0 < args.alpha < 1.0:
+            raise ValueError(f"--alpha must be between 0 and 1, not {args.alpha:g}")
+        findings = _findings(args.findings) if args.findings else api.scan(args.data, days=args.days)
         dates = api.date(
             args.data, findings=findings, days=args.days, alpha=args.alpha,
             segment_selective=bool(args.segment_selective),
         )
-        out = pathlib.Path(args.out) if args.out else pathlib.Path(f"{stem}_dates.json")
         out.write_text(json.dumps(dates, indent=1), encoding="utf-8")
-        print(json.dumps(dates, indent=1))
-        print(f"\nWrote dates to {out}")
+        print("\n".join(view.head("date", stem, findings.get("world_meta") or {}, findings.get("search_end")) + view.patterns(findings, dates=dates)))
+        print(view.saved([out]))
         return 0
 
     if args.command == "panel":
         arr = _load_panel(args.path)
+        out = view.out_file(args.out or f"{pathlib.Path(args.path).stem}_panel.json")
         res = api.scan_panel(
             arr, max_days=args.max_days, hours_per_day=args.hours_per_day,
             already_standardized=not bool(args.raw_returns),
         )
         pstem = pathlib.Path(args.path).stem
-        out = pathlib.Path(args.out) if args.out else pathlib.Path(f"{pstem}_panel.json")
         out.write_text(json.dumps(res, indent=1), encoding="utf-8")
         best = res.get("best") or {}
-        print(
-            f"Panel forced-unwind: detected={res.get('detected')}   "
-            f"best_days={best.get('n_days')}   diff={best.get('unwind_minus_shock')}"
-        )
-        print(f"Wrote panel result to {out}")
+        print("\n".join(view.head("panel", pstem, {}) + view.panel(res, best)))
+        print(view.saved([out]))
         return 0
 
     if args.command == "generate":
         from .baseline.generator import MTEGenV3
-        from .stream import _read_any
 
-        df, _ = _read_any(args.data)
-        ts = pd.to_datetime(df["ts"], utc=True)
-        if args.n_bars is not None and int(args.n_bars) > 0:
+        out = view.out_file(args.out or f"{stem}_synth.parquet", (".parquet", ".csv"))
+        df, notes = _generator_table(args.data)
+        ts = df["ts"]
+        if args.n_bars is not None:
             step = ts.diff().dropna().median() if len(ts) > 1 else pd.Timedelta(minutes=5)
             ts = pd.date_range(ts.min(), periods=int(args.n_bars), freq=step, tz="UTC")
         gen = MTEGenV3().fit(df)
         sim = gen.simulate(ts, seed=int(args.seed))
-        out = pathlib.Path(args.out) if args.out else pathlib.Path(f"{stem}_synth.parquet")
         if out.suffix.lower() == ".csv":
             sim.to_csv(out, index=False)
         else:
             sim.to_parquet(out, index=False)
-        print(f"Simulated {len(sim):,} synthetic bars (seed={args.seed}) -> {out}")
+        print("\n".join(view.head("generate", stem, {"notes": notes}) + [view.row("made", f"{len(sim):,} artificial bar{'s' if len(sim) != 1 else ''}, seed {args.seed}")]))
+        print(view.saved([out]))
         return 0
 
-    parser.error("unknown command")
     return 2
 
 

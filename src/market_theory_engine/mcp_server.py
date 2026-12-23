@@ -11,6 +11,7 @@ Tools:
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import pathlib
 import sys
@@ -19,7 +20,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from . import api, check
+from . import api, check, view
 from .tradeable import tradeable as tradeable_column
 
 SCORECARD = """Market Theory Engine 1.3.0 - published benchmark scorecard (every loss included; strictly causal forecasts)
@@ -40,6 +41,17 @@ Discovery, dating, panels, and synthesis:
 Meaning of a pass: unlikely to be chance in that window and held on the unseen last third; research software, not investment advice."""
 
 
+def _tool(f):
+    """Wrong input gives the reader one sentence, not a Python error."""
+    @functools.wraps(f)
+    def g(*args, **kw):
+        try:
+            return f(*args, **kw)
+        except (ValueError, OSError) as e:
+            return f"{f.__name__}: {e}"
+    return g
+
+
 def _run(
     data,
     name: str,
@@ -49,12 +61,14 @@ def _run(
 ) -> str:
     if holdout_days is not None and cost_bp is None:
         return "holdout_days needs cost_bp: pass cost_bp as well."
+    if cost_bp is not None and not float(cost_bp) >= 0:
+        return "cost_bp must be 0 or more"
     scan_data, scan_days, holdout, holdout_from = data, int(days), None, None
     with contextlib.redirect_stdout(sys.stderr):
         if holdout_days is not None:
             holdout_n = int(holdout_days)
             if holdout_n < 1:
-                return "holdout_days must be a positive integer."
+                return "holdout_days must be 1 or more"
             frame_full, _ = api.prepare(data, days=int(days))
             ts_full = pd.DatetimeIndex(frame_full["ts"])
             ts_full = ts_full.tz_convert("UTC") if ts_full.tz is not None else ts_full.tz_localize("UTC")
@@ -64,7 +78,7 @@ def _run(
             scan_days = int(days) - holdout_n
             scan_days_actual = int(pd.DatetimeIndex(ts_full[in_scan]).normalize().nunique())
             if scan_days < api.MIN_DAYS or scan_days_actual < api.MIN_DAYS:
-                return f"holdout_days {holdout_n} leaves only {scan_days_actual} scan days (need >= {api.MIN_DAYS})."
+                return f"a holdout of {holdout_n} days leaves {scan_days_actual} days for the search; at least {api.MIN_DAYS} are needed"
             holdout = {
                 "days": holdout_n,
                 "from": str(holdout_from),
@@ -88,6 +102,7 @@ def _run(
     )
 
 
+@_tool
 def mte_check(
     symbol: str,
     start: str,
@@ -104,6 +119,7 @@ def mte_check(
     return _run(df, f"{symbol.upper()} {market} {start} .. {end}", days, cost_bp=cost_bp, holdout_days=holdout_days)
 
 
+@_tool
 def mte_check_file(
     path: str,
     days: int = 180,
@@ -114,18 +130,15 @@ def mte_check_file(
     return _run(path, pathlib.Path(path).stem, int(days), cost_bp=cost_bp, holdout_days=holdout_days)
 
 
+@_tool
 def mte_forecast(path: str, days: int = 180) -> str:
     """Past-only Student-t density forecast summary for a local file."""
     with contextlib.redirect_stdout(sys.stderr):
         fc = api.forecast(path, days=int(days))
-    last = fc.iloc[-1]
-    return (
-        f"{len(fc):,} bars forecast (past-only). Mean scale {fc['sigma_bp'].mean():.1f} bp, median tail "
-        f"parameter (dof) {fc['dof'].median():.1f}. Last bar {last['ts']}: location {last['mu_bp']:.2f} bp, "
-        f"scale {last['sigma_bp']:.1f} bp, dof {last['dof']:.1f}, variance {last['var_bp2']:.1f} bp^2."
-    )
+    return "\n".join(view.head("forecast", pathlib.Path(path).stem, {}) + view.risk(fc))
 
 
+@_tool
 def mte_date_file(path: str, days: int = 180, segment_selective: bool = True) -> str:
     """Run scan + structural break dating (optionally segment-selective) on a local file."""
     with contextlib.redirect_stdout(sys.stderr):
@@ -134,6 +147,7 @@ def mte_date_file(path: str, days: int = 180, segment_selective: bool = True) ->
     return json.dumps({"accepted": len(res.get("accepted") or []), "dates": dates}, indent=1)
 
 
+@_tool
 def mte_panel_file(
     path: str,
     max_days: int = 5,
@@ -154,6 +168,7 @@ def mte_panel_file(
     return json.dumps({"detected": res.get("detected"), "best": res.get("best")}, indent=1)
 
 
+@_tool
 def mte_scorecard() -> str:
     """Published benchmark scorecard for Market Theory Engine 1.3.0, including all losses."""
     return SCORECARD

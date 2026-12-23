@@ -8,10 +8,10 @@ import numpy as np
 import pandas as pd
 
 from .baseline import ladder as _ladder
-from .config import DEFAULT_DAYS, EngineConfig, MIN_DAYS
+from .config import DEFAULT_DAYS, DEFAULT_FAMILIES, EngineConfig, MIN_DAYS
 from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 __all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
 # Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly
@@ -60,6 +60,16 @@ def _jsonable(x):
     return x
 
 
+FAMILIES = (*DEFAULT_FAMILIES, "CLOCK-VOL")
+
+
+def _known(names) -> tuple:
+    bad = [x for x in names if x not in FAMILIES]
+    if bad:
+        raise ValueError(f"unknown rule family {bad[0]!r}; use one of {', '.join(FAMILIES)}")
+    return tuple(names)
+
+
 def prepare(data, days: int | None = DEFAULT_DAYS) -> tuple[pd.DataFrame, dict]:
     """Validate and standardize a market table into the canonical UTC schema."""
     return prepare_frame(data, days=days)
@@ -82,6 +92,8 @@ def forecast(
         data, days=days, presample_days=cfg.presample_days
     )
     hz = tuple(int(h) for h in horizons)
+    if any(h < 1 or h > s.ts.size // 2 for h in hz):
+        raise ValueError(f"each horizon must be from 1 to {s.ts.size // 2} bars (half of the table)")
     best, bits, grids = _ladder.ladder(s, cfg=cfg, H=hz, causal_return=True)
     g = grids["r"]
     ts = pd.DatetimeIndex(s.ts)
@@ -127,7 +139,7 @@ def scan(
 
     cfg = config or EngineConfig()
     if families is not None:
-        cfg = replace(cfg, families=tuple(families))
+        cfg = replace(cfg, families=_known(families))
     if oov is not None:
         cfg = replace(cfg, oov=bool(oov))
     s = data if isinstance(data, MarketStream) else build_stream(
@@ -155,6 +167,10 @@ def date(
     """Date start/stop/burst structural breaks for accepted or segment-selected programs."""
     from .discovery.dating import date_program, segment_scan_clock
 
+    if not 0.0 < float(alpha) < 1.0:
+        raise ValueError(f"alpha must be between 0 and 1, not {alpha}")
+    if findings is not None and not (isinstance(findings, dict) and isinstance(findings.get("accepted"), list)):
+        raise ValueError("the findings must be the result of a scan")
     cfg = config or EngineConfig()
     s = data if isinstance(data, MarketStream) else build_stream(
         data, days=days, presample_days=cfg.presample_days,
