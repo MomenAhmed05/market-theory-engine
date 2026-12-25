@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.4.0-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.4.1-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Find the market patterns that survive a fair test. Date when they start or stop. Every loss published.**
 
@@ -20,7 +20,7 @@ Market Theory Engine (MTE) is an open-source Python library and CLI for financia
 **[Quick start](#quick-start) · [All 15 comparisons](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md) · [Where it loses](#where-it-fails) · [How it works](#how-it-works) · [Check it yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md)**
 
 - **Forecasts from 5 minutes to 4 hours:** proven ahead of GARCH-t, HAR and LightGBM on 15 of 15 real markets at every bar size. Best 5-minute return forecast in 72 of 72 market-years and best volatility forecast in 68 of 72 (v1.3: 64). At 4 hours: best in 65 of 67 (v1.3: 56, proven on 7 of 15).
-- **Hourly US stocks:** proven ahead on 39 of 39 stocks, best in 424 of 427 stock-years (v1.3: 386). Also ahead of LSTM and TCN on 40 of 40.
+- **Hourly US stocks:** proven ahead on 39 of 39 stocks, best in 424 of 427 stock-years (v1.3: 386). Also ahead of Kronos, LSTM and TCN on 40 of 40.
 - **New daily forecast:** best in 33 of 57 market-years (v1.3: 10), and better than v1.3 on 118 of 124 markets that were not used to build it.
 - **It finds more hidden patterns:** in a closed exam with 120 patterns in worlds that no version had seen, v1.4 finds 73 (`--exact`) and v1.3 55. No claim in 40 empty worlds.
 - **It now works on hourly and daily bars:** v1.3 missed almost every pattern there. v1.4 finds 146 of 200 on daily bars (v1.3: 0).
@@ -45,7 +45,7 @@ Benchmark results are run by the author on pre-specified rules; [check the engin
 |---|------------|-----------------|------------|---------|
 | 2 | Return forecast, 5-minute bars (72 market-years) | best in **72 / 72**, proven on 15 of 15 markets | GARCH-t, HAR, LightGBM 0 / 72; v1.3 also 72 / 72 | **win** (higher score than v1.3 on 15 of 15 markets) |
 | 6 | Volatility forecast, 5-minute bars | best in **68 / 72** | GARCH-t 1, HAR 3, LightGBM 0; v1.3 64 / 72 | **win** |
-| 3 | Hourly US stocks (40 stocks, 435 stock-years) | proven ahead on **40 / 40** (LSTM, TCN), **10 / 10** (TimesFM), **39 / 39** (four classical rivals); best in **424 / 427** stock-years | v1.3 386 / 427; LSTM, TCN, TimesFM 2.5, GARCH-t, HAR, LightGBM, XGBoost | **win** |
+| 3 | Hourly US stocks (40 stocks, 435 stock-years) | proven ahead on **40 / 40** (Kronos, LSTM, TCN), **10 / 10** (TimesFM), **39 / 39** (four classical rivals); best in **424 / 427** stock-years | v1.3 386 / 427; Kronos, LSTM, TCN, TimesFM 2.5, GARCH-t, HAR, LightGBM, XGBoost | **win** |
 | 4 | Bars of 15, 60 and 240 minutes | best in **72 / 72**, **72 / 72** and **65 / 67**, proven on 15 of 15 markets each | v1.3 at 60 minutes 67 / 72, at 240 minutes 56 / 67 and proven on 7 of 15 | **win** |
 | 4 | Bars of 1 day | best in **33 / 57** (v1.3 10); proven on 7 of 14 markets | GARCH-t 11, HAR 7, LightGBM 6 | **mixed** |
 | 14 | Daily forecasts on 139 markets | ahead of v1.3 on **118 of 124** markets, ahead of EWMA-t, GARCH-t and GJR-t | LightGBM level, and ahead on government bonds | **mixed** |
@@ -56,7 +56,7 @@ Benchmark results are run by the author on pre-specified rules; [check the engin
 | 9 | Synthetic market generator | composite rank **2.42**, first of 6 models; a plain block bootstrap is better (2.10 against 3.13 in a table of 7) | GARCH-t 2.83, GJR 2.99, EGARCH 3.52, RTS-GAN 4.33, TimeGAN 4.91 | **mixed** (same as v1.3; not a fresh test) |
 | 10 | Patterns outside the vocabulary (opt-in `--oov`) | **51 / 116**, 0 of 51 wrong, 3.0% on noise | LightGBM 70 / 117, but 77% on noise | **mixed** (same as v1.3) |
 | 11 | Known scheduled releases (5 macro markets) | employment **4 / 5** without a calendar, FOMC **4 / 5** with one, retail sales **0 / 5** | Event Study with calendar: 4, 4, 2 of 5 | **mixed** (same as v1.3) |
-| 12 | Hidden forced seller (1,200 panels) | **8%** false calls on ordinary price changes, power 0.74, delay 18 hours | chi-square and LSTM: power 0.93, delay 6 hours, but false calls 100% | **mixed** (same as v1.3; more exact, but slower and finds less) |
+| 12 | Hidden forced seller (1,200 panels) | **8%** false calls on ordinary price changes, power 0.74, delay 18 hours | chi-square and LSTM: power 0.93, delay 6 hours, but false calls 100% | **mixed** (repaired in 1.4.1; more exact, but slower and finds less) |
 | 13 | Dating a start or stop | **37 / 72** within 10 days, 5 false alarms in 36 worlds | PELT 16 / 72 with 2 false alarms, BOCPD 0 / 72 | **win** (same as v1.3) |
 
 Full tables, confidence intervals, and limits: [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md).
@@ -114,7 +114,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # market-theory-engine 1.4.0
+mte --version    # market-theory-engine 1.4.1
 ```
 
 ## Quick start
@@ -133,7 +133,7 @@ mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 The report is short (made-up market with a rise at 09:00 UTC):
 
 ```text
-mte 1.4.0 check | five
+mte 1.4.1 check | five
 
 data       2025-01-01 .. 2025-03-06 23:55, 18,720 5-minute bars
 test       search to 2025-02-13 08:00, confirm on the unseen rest

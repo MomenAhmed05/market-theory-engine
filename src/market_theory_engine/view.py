@@ -174,6 +174,9 @@ def risk(fc) -> list[str]:
 def panel(res: dict, best: dict) -> list[str]:
     d = best.get("unwind_minus_shock")
     out = ["", f"FORCED SELLER   {'found' if res.get('detected') else 'not found'}"]
+    if best.get("detected") and res.get("reversion_filter") and not res.get("detected"):
+        n = best.get("n_days")
+        out.append(row("  why not", f"a push over {n} day{'' if n == 1 else 's'} is there, but the price does not come back clearly: more like news"))
     return out + ([row("  best fit", f"{best.get('n_days')} days" + (f", unwind minus shock {d:.2f}" if isinstance(d, (int, float)) else ""))] if best else [])
 
 

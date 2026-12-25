@@ -14,7 +14,7 @@ import pandas as pd
 TAUS = np.array([0.003, 0.01, 0.03, 0.1], dtype=np.float64)
 LEVELS = np.array([0.0, 0.5, 1.0], dtype=np.float64)
 LN2 = math.log(2.0)
-DEFAULT_REVERSION_THRESHOLD = 0.8308255426028883  # default reversion threshold (86% specificity setting)
+DEFAULT_REVERSION_THRESHOLD = 1.35  # chosen on practice panels for at most 8% false calls on news that stays (1.4.1)
 _VWAP6 = np.array([1.6, 1.0, 0.7, 0.7, 1.0, 1.6], dtype=np.float64)
 _REV_GRID = tuple(
     (rho, hl, ker)
@@ -25,6 +25,8 @@ _REV_GRID = tuple(
 
 _SHAPE_CACHE: dict[tuple[int, ...], np.ndarray] = {}
 _REV_BASIS_CACHE: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+_AVG_BASIS_CACHE: dict[tuple[int, int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+AVERAGE_WEIGHT = 0.25   # chosen on practice panels (1.4.1)
 
 
 def _flow_profile(n_days: int, rho: float, hl: float, kernel: str, vwap: bool, T: int, hpd: int) -> np.ndarray:
@@ -118,6 +120,52 @@ def reversion_score(
     return float((p_unw - p_rep) / (2.0 * s2 * LN2))
 
 
+def _average_basis(T: int, pre: int, win: int, hpd: int) -> tuple[np.ndarray, np.ndarray]:
+    """Many possible courses of a push on ``T`` hours, around a window of ``win`` days that starts at hour ``pre``: (stays, comes back)."""
+    key = (int(T), int(pre), int(win), int(hpd))
+    if key not in _AVG_BASIS_CACHE:
+        stays, back = [], []
+        for ds in (-1, 0, 1):
+            s = pre + ds * hpd
+            if s < 0 or s >= T:
+                continue
+            for n in range(max(1, win - 1), win + 3):
+                h = n * hpd
+                flows = [np.ones(h), np.linspace(2.0, 0.0, h, endpoint=False) + 1.0 / h]
+                if hpd == 6:
+                    flows.append(np.tile(_VWAP6 / _VWAP6.mean(), n))
+                for k, f in enumerate(flows):
+                    q = np.zeros(T)
+                    m = min(T - s, h)
+                    q[s : s + m] = f[:m]
+                    stays.append(q)
+                    tau = np.arange(T, dtype=np.float64)
+                    for rho in (0.2, 0.35, 0.5, 0.65, 0.8):
+                        for hl in (4.0, 8.0, 15.0, 30.0):
+                            for ker in ("exp", "power") if k < 2 else ("exp",):
+                                kap = (1.0 - rho) + rho * (np.power(2.0, -tau / hl) if ker == "exp" else np.power(1.0 + tau / hl, -0.5))
+                                back.append(np.convolve(q, kap - np.r_[0.0, kap[:-1]])[:T])
+        _AVG_BASIS_CACHE[key] = (np.array(stays), np.array(back))
+    return _AVG_BASIS_CACHE[key]
+
+
+def _average_bits(Zc: np.ndarray, start_h: int, win_len: int, hpd: int) -> float:
+    """Evidence in bits that a push comes back, averaged over all courses and sizes, from every market at once."""
+    a, e = max(0, start_h - hpd), min(Zc.shape[0], start_h + 8 * hpd)
+    X = Zc[a:e]
+
+    def evidence(G):
+        g = (G ** 2).sum(axis=1)
+        S = ((G @ X) ** 2).sum(axis=1)
+        d = 1.0 + TAUS[:, None] * g
+        L = -0.5 * X.shape[1] * np.log(d) + TAUS[:, None] * S / (2.0 * d)
+        top = float(L.max())
+        return top + math.log(float(np.mean(np.exp(L - top))))
+
+    stays, back = _average_basis(e - a, start_h - a, max(1, win_len // hpd), hpd)
+    return (evidence(back) - evidence(stays)) / LN2
+
+
 def window_reversion_max(
     Z: np.ndarray,
     start_h: int,
@@ -127,16 +175,37 @@ def window_reversion_max(
     max_days: int = 4,
     hours_per_day: int = 6,
 ) -> float | None:
-    """Maximum LOO-direction reversion score over start lookbacks {0, 1, 2} days."""
+    """How clearly a push comes back (bits): the best score over start lookbacks {0, 1, 2} days, plus a part of the averaged evidence for a return.
+
+    Each market is centred on the hours before the push. Without this, a file that was centred on its whole length
+    makes news look like a push that comes back, because the push itself is a part of the average.
+    """
     hpd = int(hours_per_day)
+    arr = np.asarray(Z, dtype=np.float64)
+    Z2 = arr.reshape(-1, arr.shape[-1])
+    end = Z2.shape[0] if now is None else min(int(now), Z2.shape[0])
+    Z0 = np.where(np.isfinite(Z2[:end]), Z2[:end], 0.0)
+    before = Z0[: max(0, int(start_h) - 2 * hpd)]
+    if history is not None:
+        H2 = np.asarray(history, dtype=np.float64).reshape(-1, Z2.shape[1])
+        before = np.concatenate([np.where(np.isfinite(H2), H2, 0.0), before])
+    size = 1.0
+    if before.shape[0] >= 10 * hpd:
+        mean = before.mean(axis=0)
+        Z0, before = Z0 - mean, before - mean
+        size = max(float(np.sqrt(np.mean(before.var(axis=0)))), 1e-6)
+    else:
+        before = None
     scs = []
     for d in (0, hpd, 2 * hpd):
         a = max(0, int(start_h) - d)
         L = int(win_len) + min(d, int(start_h))
-        sc = reversion_score(Z, a, L, now=now, history=history, max_days=max_days, hours_per_day=hpd)
+        sc = reversion_score(Z0, a, L, now=end, history=before, max_days=max_days, hours_per_day=hpd)
         if sc is not None:
             scs.append(sc)
-    return float(max(scs)) if scs else None
+    if not scs:
+        return None
+    return float(max(scs) + AVERAGE_WEIGHT * max(0.0, _average_bits(Z0 / size, int(start_h), int(win_len), hpd)))
 
 
 def shapes(n: int) -> np.ndarray:
@@ -303,6 +372,11 @@ def scan_panel(
 
     nd, hpd, n_assets = Zh.shape
     Z2 = Zh.reshape(nd * hpd, n_assets)
+    # A mean that was estimated on a short past leaves a slow drift in every market, which looks like a push. Centre on all hours.
+    every = Z2 if hist_use is None else np.concatenate([np.asarray(hist_use, dtype=np.float64).reshape(-1, n_assets), Z2])
+    if every.shape[0] >= 30 * hpd:
+        seen = np.isfinite(every)
+        Zh = Zh - np.where(seen, every, 0.0).sum(axis=0) / np.maximum(seen.sum(axis=0), 1)
     windows = []
     for n in range(1, min(int(max_days), nd) + 1):
         n_starts = nd - n + 1
@@ -324,13 +398,13 @@ def scan_panel(
         days = set(range(w["d0"], w["d0"] + w["n_days"]))
         if days & occupied:
             continue
+        occupied |= days        # before the filter: a rejected window must not come back as a weaker part of itself
         rev = window_reversion_max(
             Z2, w["d0"] * hpd, w["n_days"] * hpd,
             now=nd * hpd, history=hist_use, max_days=min(4, int(max_days)), hours_per_day=hpd,
         )
         if reversion_filter and (rev is None or rev <= float(reversion_threshold)):
             continue
-        occupied |= days
         Z_sub = Zh[w["d0"] : w["d0"] + w["n_days"]].reshape(hpd * w["n_days"], n_assets)
         hw = holdings(Z_sub, w["unwind_schedule"], w["unwind_tau2"], hours_per_day=hpd)
         detections.append({**w, "reversion_bits": rev, "holdings": hw})

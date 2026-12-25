@@ -104,7 +104,7 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 `api.scan_panel()` implements a two-stage detector on `(days, hours_per_day, assets)` return panels:
 
 1. **Bayesian multi-day unwind vs single-hour shock (`window_gain`):** computes the exact marginal log-likelihood ratio across all multi-day trading schedules `{0, 0.5, 1}^n` against a single-hour cross-sectional shock, with strictly point-in-time cross-sectional residualization (`residualize_panel`) and Winsorization (`z_clip=6.0`).
-2. **LOO-direction reversion classifier (`reversion_score`, `reversion_filter=True`):** projects the post-start residual path onto the window's holdings vector using leave-one-out inside the window to remove own-noise bias, then scores partial-reversion impact profiles (`rho > 0`, exponential and power-law decay, flat and U-shaped schedules) against permanent informed repricing (`rho = 0`).
+2. **LOO-direction reversion classifier (`reversion_score`, `reversion_filter=True`):** projects the post-start residual path onto the window's holdings vector using leave-one-out inside the window to remove own-noise bias, then scores partial-reversion impact profiles (`rho > 0`, exponential and power-law decay, flat and U-shaped schedules) against permanent informed repricing (`rho = 0`). Since 1.4.1 each market is centred on the hours before the push, only the best window of a push is judged, and a quarter of the evidence averaged over many courses is added when it speaks for a return.
 
 ## 6. Synthetic market generator (`baseline/generator.py`)
 

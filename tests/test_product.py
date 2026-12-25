@@ -28,7 +28,7 @@ def _make_synth_df(days: int = 120, seed: int = 42, plant_clock: bool = False) -
 
 
 def test_exports_and_mcp_tools():
-    assert mte.__version__.startswith("1.4.0")
+    assert mte.__version__.startswith("1.4.1")
     for sym in ("scan", "forecast", "date", "scan_panel", "tradeable", "describe", "prepare", "MTEGenV3"):
         assert hasattr(mte, sym)
     assert {f.__name__ for f in mcp_server.TOOLS} == {"mte_check", "mte_check_file", "mte_forecast", "mte_date_file", "mte_panel_file", "mte_scorecard"}
@@ -376,3 +376,20 @@ def test_round_price_levels_use_no_later_price():
     for k in ("RLVL_0.005", "RLVL_0.01", "RLVL_0.025"):
         a, b = (np.asarray(o[k], float) for o in out)
         assert np.array_equal(a[: cut + 1], b[: cut + 1], equal_nan=True) and not np.array_equal(a, b, equal_nan=True)
+
+
+def test_panel_command_does_not_call_news_a_seller(tmp_path, capsys):
+    """Prices that are pushed for 3 days and stay are news; `mte panel` says so, and --keep-news still shows the push."""
+    from market_theory_engine import cli
+
+    g = np.random.default_rng(0)
+    x, w = g.standard_normal((60 * 6, 150)), g.standard_normal(150)
+    x[54 * 6:57 * 6] += 0.3 * w
+    news = x[: 59 * 6].copy()
+    x[57 * 6:59 * 6] -= 0.225 * w
+    for name, arr, extra, found in (("news", news, [], False), ("news", news, ["--keep-news"], True), ("seller", x[: 59 * 6], [], True)):
+        np.save(tmp_path / f"{name}.npy", arr)
+        assert cli.main(["panel", str(tmp_path / f"{name}.npy"), "-o", str(tmp_path / "o.json"), *extra]) == 0
+        text = capsys.readouterr().out
+        assert ("FORCED SELLER   found" in text) is found
+        assert ("more like news" in text) is (not found)

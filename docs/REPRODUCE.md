@@ -5,8 +5,8 @@ These self-contained checks run directly on your machine using data you generate
 ## 1. Install and forecast (under 1 minute)
 
 ```bash
-pip install "market-theory-engine==1.4.0"
-python -c "import market_theory_engine as m; print(m.__version__)"   # 1.4.0
+pip install "market-theory-engine==1.4.1"
+python -c "import market_theory_engine as m; print(m.__version__)"   # 1.4.1
 ```
 
 Run `examples/quickstart.py`:

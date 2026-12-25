@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.1
+
+A repair of the forced-seller detector, and a new rival in the stock benchmark.
+
+### Fixed
+- **`scan_panel(reversion_filter=True)` called news a seller far too often.** Our page said 8%. The option gave 50.5% on new panels of the same kind, because it went on to weaker parts of a push after the best window was rejected. The AI-agent tool `mte_panel_file` has this option on by default. Now: 7.3%, and strong sellers are found in 73.0% of panels. **The price:** weaker sellers are found in 18.8% (1.4.0: 37.9%).
+- **Panels that were centred before use.** When each market was centred on the whole file, news looked like a push that comes back. When it was centred on a short past, the scan found pushes in panels without any. The detector now centres each market itself.
+- **`mte panel` had no filter for news.** It now has one and says when a push looks more like news. `--keep-news` gives the old behaviour.
+
+### Changed
+- `reversion_bits` has a new scale, and the default `reversion_threshold` is 1.35 (before: 0.83). If you set your own threshold, check it again.
+- With `reversion_filter=False` the detector still reports every push over several days, news included.
+
+### Added
+- **Kronos-base** (102M parameters, pretrained on market data) in the test with 40 US stocks: the engine is proven ahead on 40 of 40 for the next hour. After extra training of Kronos on these stocks the lead is smaller (+0.15 bits, 35 of 40). For the volatility of the next 7 hours both are equally good, and Kronos is slightly better after that training.
+
 ## 1.4.0
 
 Better forecasts at every bar size, and a search that finds more hidden patterns. Hourly, 4-hour and daily bars now work in full.

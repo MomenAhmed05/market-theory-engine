@@ -144,3 +144,17 @@ def test_panel_reversion_filter_separates_unwind_from_reprice():
     res_rep = unwind.scan_panel(E_rep[Hh:], max_days=4, hours_per_day=6, reversion_filter=True, history_panel=E_rep[:Hh])
     assert res_unw["detected"] is True
     assert res_rep["detected"] is False
+
+
+def test_panel_filter_does_not_retry_parts_of_a_rejected_window():
+    """News that moves prices for 3 days and stays: the filter must judge the best window once, not each weaker part of it."""
+    false, found = 0, 0
+    for seed in range(20):
+        g = np.random.default_rng(seed)
+        x, w, d = g.standard_normal((60 * 6, 150)), g.standard_normal(150), 54
+        x[d * 6:(d + 3) * 6] += 0.3 * w
+        news = x[: (d + 5) * 6].copy()
+        x[(d + 3) * 6:(d + 5) * 6] -= 0.225 * w
+        false += unwind.scan_panel(news, reversion_filter=True)["detected"]
+        found += unwind.scan_panel(x[: (d + 5) * 6], reversion_filter=True)["detected"]
+    assert false <= 6 and found >= 18

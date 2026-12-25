@@ -160,6 +160,8 @@ def _parser() -> argparse.ArgumentParser:
     pp.add_argument("--hours-per-day", type=int, default=6, dest="hours_per_day")
     pp.add_argument("--raw-returns", action="store_true", dest="raw_returns",
                     help="the file holds raw returns, not standardized ones")
+    pp.add_argument("--keep-news", action="store_true", dest="keep_news",
+                    help="also report a push over several days that does not come back (often news, not a seller)")
     pp.add_argument("-o", "--out", default=None)
 
     pg = sub.add_parser("generate", help="make an artificial market that behaves like yours")
@@ -265,7 +267,7 @@ def _run(args) -> int:
         out = view.out_file(args.out or f"{pathlib.Path(args.path).stem}_panel.json")
         res = api.scan_panel(
             arr, max_days=args.max_days, hours_per_day=args.hours_per_day,
-            already_standardized=not bool(args.raw_returns),
+            already_standardized=not bool(args.raw_returns), reversion_filter=not args.keep_news,
         )
         pstem = pathlib.Path(args.path).stem
         out.write_text(json.dumps(res, indent=1), encoding="utf-8")

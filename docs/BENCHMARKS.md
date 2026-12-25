@@ -81,15 +81,16 @@ The GARCH-t and HAR rivals in the 1.3.0 benchmarks were set up too weakly. Three
 
 ## 2. Hourly US stocks against deep and classical rivals (card 03)
 
-40 large-cap US stocks, hourly bars 2005–2015 (435 stock-years). Rivals: canonical LSTM (max 100 epochs, early stopping), TCN (Bai et al. reference architecture), zero-shot TimesFM 2.5 (10 stocks, 1 year), plus classical GARCH-t, HAR, LightGBM, and XGBoost (39 stocks, 427 stock-years).
+40 large-cap US stocks, hourly bars 2005–2015 (435 stock-years). Rivals: canonical LSTM (max 100 epochs, early stopping), TCN (Bai et al. reference architecture), zero-shot TimesFM 2.5 (10 stocks, 1 year), plus classical GARCH-t, HAR, LightGBM, and XGBoost (39 stocks, 427 stock-years). New in 1.4.1: Kronos-base, a model pretrained on market data (102M parameters), on 400 hours of each stock (2006 to 2015).
 
 **Limits of this test.** All 40 stocks are large companies that still traded in 2021, so failed companies are missing. The classical rivals ran on 39 stocks, because two of them stopped with an error on one very short month of COST. TimesFM gives quantiles; we turned them into a Student-t distribution ourselves.
 
-**Hourly bars have a new model in v1.4** (see section 3). Every lead over every rival is proven on every stock tested.
+**Hourly bars have a new model in v1.4** (see section 3). The lead is proven on every stock tested against every rival, except Kronos after extra training on these stocks (35 of 40).
 
 - **vs LSTM:** proven ahead on **40 of 40** stocks, +0.25 bits per bar; best D in **434 of 435** stock-years, best E in 366 of 402, best F in 376 of 435 (39 of 40 full stocks; v1.3: 40).
 - **vs TCN:** proven ahead on **40 of 40** stocks, +0.25; best D in **435 of 435**, best E in 363 of 402, best F in 376 of 435 (39 of 40 full stocks; v1.3: 40).
 - **vs TimesFM 2.5 (zero-shot):** proven ahead on **10 of 10**, +0.24; best E 10 of 10, best F 9 of 10.
+- **vs Kronos-base:** proven ahead on **40 of 40**, +0.27 bits per bar with the best settings that we found for it on 2005 (80 past bars, no volume, full sampling, Student-t density, wider by 1.37). With its default sampling the lead is +0.63. After more training on these 40 stocks with data up to 2005 (300 steps, recipe of its authors) the lead is +0.15, proven on 35 of 40. **For the volatility of the next 7 hours it is as good as the engine:** QLIKE 0.734 against 0.736, each proven better on 3 stocks. After the extra training Kronos is better there: 0.729, proven better on 10 stocks and worse on 3. Its training data probably includes these years, which helps it; the engine was developed with these stocks in view, which helps the engine.
 - **vs classical rivals (39 stocks):** best D in **424 of 427** stock-years (v1.3: 386); proven ahead on **39 of 39** stocks against each of GARCH-t (+0.16), HAR (+0.20), LightGBM (+0.09) and XGBoost (+0.16). Best F in 284 of 427 (v1.3: 235).
 - **Losses:** on event bars `E` the engine is best in 203 of 395 stock-years (GARCH-t 70, XGBoost 81). GARCH-t has the better volatility forecast on 7 of 39 full stocks. The mean QLIKE is 3.54, in v1.3 it was 1.85: one false price of JNJ in March 2010 decides this mean. On this mean the LSTM (3.32) and the TCN (3.15) are also better than v1.4 (3.48 on the same 40 stocks); v1.3 had 1.84. In 71 of 80 pairs of stock and horizon the new model has the lower loss.
 
@@ -299,8 +300,9 @@ Same as v1.3: a 4-head LightGBM proposes, rules are distilled from it, and an in
 
 | Method | Null FA (test) | Power (`0.2`) | Power (`0.3`) | Misspec (`0.2`) | Shock FA | Repricing FA | Online `0.3` (delay) |
 |--------|---------------:|--------------:|--------------:|----------------:|---------:|-------------:|---------------------:|
-| **`scan_panel(reversion_filter=True)` (default `T=0.83`)** | **2.3%** | 0.38 | 0.74 | 0.41 | **0.01** | **0.08** | **0.81 (18h)** |
-| **Same detector at matched 19% repricing FA** (`T=0.25`) | **2.0%** | **0.42** | **0.84** | **0.51** | **0.00** | 0.19 | n/a |
+| **`scan_panel(reversion_filter=True)`, 1.4.1** | **1.3%** | 0.32 | 0.74 | 0.36 | **0.00** | **0.08** | **0.79 (18h)** |
+| The same in 1.3 and 1.4.0, as published | 2.3% | 0.38 | 0.74 | 0.41 | 0.01 | 0.08 | 0.81 (18h) |
+| The score of 1.3 and 1.4.0 at matched 19% repricing FA (`T=0.25`) | **2.0%** | **0.42** | **0.84** | **0.51** | **0.00** | 0.19 | n/a |
 | `scan_panel(reversion_filter=False)` (unwind only) | 2.7% | 0.61 | 0.93 | 0.81 | 0.02 | 0.99 | 0.93 (6h) |
 | Chi-square | 2.7% | **0.56** | **0.93** | **0.83** | 0.03 | 1.00 | **0.93 (6h)** |
 | LSTM | 4.0% | **0.56** | **0.93** | **0.81** | 0.04 | 1.00 | **0.93 (6h)** |
@@ -308,7 +310,21 @@ Same as v1.3: a 4-head LightGBM proposes, rules are distilled from it, and an in
 | Khandani-Lo | 1.0% | 0.07 | 0.60 | 0.52 | 0.01 | 0.77 | 0.60 (12h) |
 | CUSUM | 0.3% | 0.01 | 0.23 | 0.20 | 0.24 | 0.42 | 0.23 (18h) |
 
-This part is the same as in v1.3. At the default setting the engine calls a seller on 8% of ordinary price changes and runs in `87 ms/panel`. Chi-square and LSTM find more sellers (0.56 against 0.38 at strength 0.2) and find them faster (6 against 18 hours), but they call a seller on every ordinary price change. The panels come from the same kind of model that the detector uses, which is the best case for it. No real forced sale was used.
+**Correction in 1.4.1.** The 8% above came from our benchmark script, which judged only the best window. The option itself did not do that: when the best window was rejected, it went on to weaker parts of the same push. On 4,000 new panels it called 50.5% of ordinary price changes a seller. On panels where each market was centred on the whole file it was 71%. Version 1.4.1 judges the best window once, centres each market on the hours before the push, and weighs many possible courses of the price.
+
+**New test on panels that were not used before** (rules written first). It is the third one: the first version passed on false calls but lost too many sellers, the second gave 8.3% in one of two ways of calling it, and the limit was 8.0%. The row for 50 to 1,000 names comes from the second test, scored with the final setting.
+
+| Option `reversion_filter=True`, all defaults | 1.4.0 | 1.4.1 |
+|---|---:|---:|
+| Ordinary price changes called a seller, 300 names (4,000 panels) | 50.5% | **7.3%** |
+| The same, 50 to 1,000 names, three ways of centring (9,600 panels) | 50.6% | **4.0%** (worst group 6.1%, 150 names, centred on the first days) |
+| Strong seller found (`0.3`) | 84.0% | 73.0% |
+| Weaker seller found (`0.2`) | 37.9% | 18.8% |
+| Seller of another form found (`0.2`) | 65.2% | 31.3% |
+
+Version 1.4.0 finds more, but it also calls half of the ordinary price changes a seller. Against the old score with only the first fault repaired, on the same panels: news 7.3% (old score 10.0%), strong sellers 73.0% (73.8%), weaker sellers 18.8% (28.3%), sellers of another form 31.3% (37.8%). So the new version is clearly weaker on small sellers and on sellers of another form. That is the price of fewer false calls.
+
+Chi-square and LSTM find more sellers (0.56 against 0.32 at strength 0.2) and find them faster (6 against 18 hours), but they call a seller on every ordinary price change. The panels come from the same kind of model that the detector uses, which is the best case for it. No real forced sale was used.
 
 ---
 

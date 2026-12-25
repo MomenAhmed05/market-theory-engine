@@ -35,7 +35,7 @@ Forecasting (new models at all bar sizes; GARCH-t and HAR rivals repaired since 
 - 5-minute bars, 15 markets, 72 market-years: density best in 72/72, volatility 68/72, event bars 27/72 (LightGBM 44).
 - 15 minutes 72/72, 60 minutes 72/72 (1.3 67), 240 minutes 65/67 (1.3 56); lead proven on 15 of 15 markets at each size (1.3 at 240 minutes: 7).
 - Daily bars, new model: best in 33/57 market-years (1.3 10), proven on 7 of 14 markets; better than 1.3 on 118 of 124 other markets; behind LightGBM on government bonds.
-- Hourly US stocks: proven ahead of LSTM and TCN on 40/40, of TimesFM on 10/10, of GARCH-t, HAR, LightGBM and XGBoost on 39/39; best in 424/427 stock-years (1.3 386); event bars 203/395.
+- Hourly US stocks: proven ahead of Kronos, LSTM and TCN on 40/40, of TimesFM on 10/10, of GARCH-t, HAR, LightGBM and XGBoost on 39/39; best in 424/427 stock-years (1.3 386); event bars 203/395.
 - After scheduled releases: CRPS 11.69 bp, level with GARCH + events (11.55); 90% interval covers 88.4%.
 - Synthetic worlds (128): first in 4/4 regimes. Generator: first of 6 models, rank 2.42, but a block bootstrap is better and the test stocks were used before; one-step prediction trails GARCH-t.
 - Value at risk (1% limit, strict test): passes on 0 of 15 markets at 5 and 15 minutes, 3 at 60, 10 at 240; GARCH-t: 1, 1, 4 and 8.

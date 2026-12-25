@@ -11,7 +11,7 @@ from .baseline import intraday as _intraday, ladder as _ladder
 from .config import DEFAULT_DAYS, DEFAULT_FAMILIES, EngineConfig, MIN_DAYS, _Default
 from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
 __all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
 # Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly
@@ -306,7 +306,7 @@ def scan_panel(
     threshold_bits: float = 0.0,
     min_unwind_minus_shock: float = 0.0,
     reversion_filter: bool = False,
-    reversion_threshold: float = 0.8308255426028883,
+    reversion_threshold: float = 1.35,
     history_panel=None,
 ) -> dict:
     """Hidden forced-unwind panel detector with optional reversion filter."""
