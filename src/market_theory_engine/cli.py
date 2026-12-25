@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import pathlib
 import sys
@@ -37,6 +38,35 @@ def _load_panel(path_str: str):
     if bad:
         raise ValueError(f"{p.name}: column {bad[0]!r} is not numeric")
     return d.to_numpy(dtype=np.float64)
+
+
+def _folder_files(names: list[str]) -> list[str]:
+    """One folder means all table files in it. Windows does not expand ``*.csv``, so that is done here."""
+    out: list[str] = []
+    for x in names:
+        p = pathlib.Path(x)
+        if p.is_dir():
+            out += sorted(str(q) for q in p.iterdir() if q.suffix.lower() in (".parquet", ".csv")) or [x]
+        elif not p.exists() and any(c in x for c in "*?["):
+            found = sorted(glob.glob(x))
+            if not found:
+                raise FileNotFoundError(f"no file matches {x}")
+            out += found
+        else:
+            out.append(x)
+    seen: set = set()
+    for x in out:
+        k = str(pathlib.Path(x).resolve()).lower() if pathlib.Path(x).exists() else x.lower()
+        if k in seen:
+            raise ValueError(f"given twice: {x}")
+        seen.add(k)
+    return out
+
+
+def _one(files: list[str]) -> list[str]:
+    if len(files) != 1:
+        raise ValueError(f"needs one market, not {len(files)}; run it once for each file")
+    return files
 
 
 def _generator_table(path) -> tuple[pd.DataFrame, list[str]]:
@@ -86,14 +116,14 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     pc = sub.add_parser("check", help="all in one: patterns, risk, card and reports")
-    pc.add_argument("source", help="Binance symbol (e.g. BTCUSDT) or a .parquet / .csv file")
+    pc.add_argument("source", nargs="+", help="Binance symbol (e.g. BTCUSDT), or a .parquet / .csv file")
     pc.add_argument("--market", default="um", choices=["um", "spot"])
-    pc.add_argument("--start", help="first day (UTC)")
-    pc.add_argument("--end", help="day after the last day (UTC)")
+    pc.add_argument("--start", help="UTC start date, symbol mode")
+    pc.add_argument("--end", help="UTC end date, exclusive, symbol mode")
     pc.add_argument("--days", type=int, default=None)
     pc.add_argument("-o", "--out", default="mte_check_out")
     pc.add_argument("--no-card", action="store_true")
-    pc.add_argument("--cost-bp", type=float, default=None, dest="cost_bp", help="round-trip cost in bp; needs --holdout-days for a verdict")
+    pc.add_argument("--cost-bp", type=float, default=None, dest="cost_bp", help="round-trip cost in bp, for the test of each pattern after costs")
     pc.add_argument("--holdout-days", type=int, default=None, dest="holdout_days", help="keep the last N days to test each pattern after costs")
     pc.add_argument("--date", action="store_true", help="also find the start or stop day of each pattern")
     pc.add_argument("--segment-selective", action="store_true", dest="segment_selective",
@@ -101,7 +131,10 @@ def _parser() -> argparse.ArgumentParser:
     pc.add_argument("--report", action="store_true", help="also write a Markdown and an HTML report")
 
     ps = sub.add_parser("scan", help="find patterns only")
-    ps.add_argument("data", help=".parquet or .csv with columns ts, close and optional ret, flow, volume, oi")
+    ps.add_argument("data", nargs="+", help="a .parquet / .csv file (ts, close, optional ret, flow, volume, oi, x_*)")
+    ps.add_argument("--exact", action="store_true", help="also run the exact search (always on from bars of one hour)")
+    ps.add_argument("--entry-lag", type=int, default=0, dest="entry_lag", help="bars to wait between signal and entry")
+    ps.add_argument("--pairs", action="store_true", help="also test an extreme state together with a second state")
     ps.add_argument("--days", type=int, default=api.DEFAULT_DAYS)
     ps.add_argument("-o", "--out", default=None)
     ps.add_argument("--oov", action="store_true", help="also search rules on your own columns")
@@ -114,7 +147,7 @@ def _parser() -> argparse.ArgumentParser:
     pf.add_argument("-o", "--out", default=None)
 
     pd_ = sub.add_parser("date", help="find the day on which a pattern started or stopped")
-    pd_.add_argument("data")
+    pd_.add_argument("data", nargs="+")
     pd_.add_argument("--findings", default=None, help="existing findings JSON from mte scan")
     pd_.add_argument("--days", type=int, default=api.DEFAULT_DAYS)
     pd_.add_argument("--alpha", type=float, default=0.02)
@@ -144,7 +177,8 @@ def main(argv=None) -> int:
             s.reconfigure(errors="replace")
     args = _parser().parse_args(argv)
     try:
-        for name, low in (("days", 1), ("cost_bp", 0), ("holdout_days", 1), ("n_bars", 1), ("seed", 0), ("max_days", 1), ("hours_per_day", 1)):
+        for name, low in (("days", 1), ("cost_bp", 0), ("holdout_days", 1), ("entry_lag", 0),
+                          ("n_bars", 1), ("seed", 0), ("max_days", 1), ("hours_per_day", 1)):
             _at_least(args, name, low)
         return _run(args)
     except (ValueError, OSError) as e:                   # wrong input: one sentence, no traceback
@@ -160,8 +194,9 @@ def _run(args) -> int:
     if args.command == "check":
         from . import check
 
+        files = _one(_folder_files(args.source))
         rec = check.check(
-            args.source, args.market, args.start, args.end, args.days, args.out,
+            files[0], args.market, args.start, args.end, args.days, args.out,
             card=not args.no_card, cost_bp=args.cost_bp, holdout_days=args.holdout_days,
             run_date=args.date, segment_selective=args.segment_selective, report=args.report,
         )
@@ -171,7 +206,10 @@ def _run(args) -> int:
 
     stem = "data"
     if hasattr(args, "data"):
-        table_path(args.data)
+        files = _folder_files(args.data if isinstance(args.data, list) else [args.data])
+        for f in files:
+            table_path(f)
+        args.data = _one(files)[0]
         stem = pathlib.Path(args.data).stem
 
     if args.command == "scan":
@@ -179,7 +217,11 @@ def _run(args) -> int:
         fams = [f.strip() for f in args.families.split(",") if f.strip()] if args.families else None
         if fams == []:
             raise ValueError("--families names no rule family")
-        res = api.scan(args.data, days=args.days, families=fams, oov=True if args.oov else None)
+        cfg = api.EngineConfig(
+            exact_entry_lag=int(args.entry_lag), exact_order=2 if args.pairs else 1,
+        )
+        exact = True if args.exact or args.pairs or args.entry_lag else None
+        res = api.scan(args.data, days=args.days, families=fams, oov=True if args.oov else None, config=cfg, exact=exact)
         out.write_text(json.dumps(res, indent=1), encoding="utf-8")
         print("\n".join(view.head("scan", stem, res.get("world_meta") or {}, res.get("search_end")) + view.patterns(res)))
         print(view.saved([out]))
@@ -191,14 +233,15 @@ def _run(args) -> int:
             hz = tuple(int(h.strip()) for h in args.horizons.split(",") if h.strip())
         except ValueError:
             raise ValueError(f"--horizons needs whole numbers of bars such as 12,288, not {args.horizons}") from None
-        fc = api.forecast(args.data, days=args.days, horizons=hz)
+        days = api._window(args.data, args.days)
+        fc = api.forecast(args.data, days=days, horizons=hz)
         if out.suffix.lower() == ".csv":
             fc.to_csv(out, index=False)
         else:
             fc.to_parquet(out, index=False)
         step = pd.to_datetime(fc["ts"], utc=True).diff().median().total_seconds() / 60
         meta = {"start": fc["ts"].min(), "end": fc["ts"].max(), "n_bars": len(fc), "bar_minutes": step,
-                "notes": api.prepare(args.data, days=args.days)[1]["notes"]}
+                "notes": api.prepare(args.data, days=days)[1]["notes"]}
         print("\n".join(view.head("forecast", stem, meta) + view.risk(fc)))
         print(view.saved([out]))
         return 0

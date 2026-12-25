@@ -3,7 +3,7 @@
 This is ADDITIVE. It changes no existing output, number, acceptance decision or default behaviour of scan(),
 forecast(), check() without --cost-bp, the CLI without --cost-bp or the MCP tools.
 
-Upgraded for v1.3:
+Details:
   - DST-aware CLOCK-RET zone support (respects ``program["zone"]`` instead of hardcoding UTC).
   - Uses canonical ``stream._read_any`` and ``stream.TS_NAMES`` (pandas 2/3 safe Timestamp comparisons).
   - Strict fresh-holdout enforcement: ``holdout_from`` must be strictly after ``result["world_meta"]["end"]``.
@@ -18,7 +18,7 @@ import pandas as pd
 from scipy import stats as _scipy_stats
 
 from . import api
-from .stream import TS_NAMES, _read_any
+from .stream import TS_NAMES, _read_any, build_stream
 
 BOOT_N = 10_000
 BOOT_SEED = 20261220
@@ -567,6 +567,44 @@ def _open_prices_array(data, frame_ts: pd.DatetimeIndex, open_prices=None) -> np
     return s.reindex(frame_ts).to_numpy(dtype=float)
 
 
+def _tradeable_exact(data, result, cost: float, days, holdout_from) -> list[dict]:
+    """Exact rules: profit per trade after cost. Whole days are resampled for the interval."""
+    from .config import EngineConfig
+    from .discovery import exact_run
+
+    items = list(result.get("accepted") or [])
+    if not items:
+        return []
+    meta = result.get("world_meta") or {}
+    end, hold = pd.Timestamp(meta["end"]), None
+    end = end.tz_localize("UTC") if end.tzinfo is None else end.tz_convert("UTC")
+    if holdout_from is not None:
+        hold = pd.Timestamp(holdout_from)
+        hold = hold.tz_localize("UTC") if hold.tzinfo is None else hold.tz_convert("UTC")
+        if hold <= end:
+            raise ValueError(
+                f"holdout_from ({hold.isoformat()}) must be strictly after the last timestamp the scan used "
+                f"(world_meta end {end.isoformat()}): the scan already saw those bars"
+            )
+    cfg = EngineConfig()
+    P = exact_run.level_panel(build_stream(data, days=days, presample_days=cfg.presample_days), cfg)
+    start = hold if hold is not None else pd.Timestamp(result.get("search_end"))
+    d0 = int(np.searchsorted(np.asarray(P.ts_sec[:: P.bpd]), int(start.timestamp())))
+    if d0 >= P.nd:
+        raise ValueError(f"holdout_from ({start.isoformat()}) is after the last bar in data: no holdout bars to score")
+    out = []
+    for it, x in zip(items, exact_run.trade_items(P, items, cfg, cost, d0)):
+        rec = _base_record(it, cost, result, "round-trip cost of one trade")
+        rec.update({"program": _jsonable(it.get("program")), **_jsonable(x), "bootstrap_resamples": BOOT_N, "bootstrap_seed": BOOT_SEED})
+        if hold is None and rec["computable"]:
+            rec["same_window"] = {k: rec.pop(k) for k in _SAME_WINDOW_KEYS if k in rec}
+            rec["verdict"], rec["reason"] = "NOT ASSESSED", NO_HOLDOUT_REASON
+        elif hold is not None:
+            rec["holdout_from"], rec["holdout_to"] = hold.isoformat(), str(pd.Timestamp(int(P.ts_sec[-1]), unit="s", tz="UTC"))
+        out.append(rec)
+    return out
+
+
 def tradeable(
     data,
     result,
@@ -580,6 +618,9 @@ def tradeable(
     holdout_from=None,
 ):
     """Additive tradeable-edge column for every accepted program in a scan result, scored on a fresh holdout."""
+    from .discovery.exact_run import one_table
+
+    one_table(data)
     if fill not in ("close", "open"):
         raise ValueError("fill must be 'close' or 'open'")
     if force_offset is not None and (isinstance(force_offset, bool) or force_offset not in (0, 1)):
@@ -690,6 +731,10 @@ def tradeable(
         if cut is None:
             rec["reason"] = "not computable: scan result has no search_end"
             out.append(rec)
+            continue
+        if str(item.get("family", "")).startswith("EXACT-"):
+            r1 = _tradeable_exact(frame, {**result, "accepted": [item]}, float(cost), days, holdout_from)[0]
+            out.append(r1)
             continue
         try:
             extra = _score_item(

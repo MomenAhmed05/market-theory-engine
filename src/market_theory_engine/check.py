@@ -1,7 +1,6 @@
 """``mte check``: one command from a market name to plain-English verdicts, cards, and optional reports.
 
-Uses only the public API (prepare, scan, forecast, date, describe, tradeable). Preserves exact
-v1.2.3 default JSON keys and summary structure, with opt-in v1.3 additions:
+Uses only the public API (prepare, scan, forecast, date, describe, tradeable). Options:
   - ``run_date=True`` / ``segment_selective=True``: break dating with 90% CIs
   - ``report=True``: self-contained offline Markdown + HTML audit reports
   - DST-aware ``CLOCK-RET``, ``DATED`` (LOC/VOL), and ``OOV 2.0`` plain-English formatting
@@ -24,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from . import api, view
+from .discovery.exact_more import FAMILIES as MORE, more_words
 from .stream import TS_NAMES, _read_any, table_path
 from .tradeable import tradeable as tradeable_column
 
@@ -152,24 +152,29 @@ _KERN = {
 }
 
 
-def _dur(bars) -> str:
-    m = 5 * abs(int(bars))
+def _dur(bars, minutes: int = 5) -> str:
+    m = int(minutes) * abs(int(bars))
+    if minutes >= 1440:
+        return f"{m // 1440} day{'s' if m != 1440 else ''}"
     if m % 60 == 0:
         return f"{m // 60} hour{'s' if m != 60 else ''}"
     return f"{m} minutes"
 
 
-def _span(w, where: str = "") -> str:
-    return f"the next {_dur(w)}" + (f" {where}" if where else "")
+def _span(w, where: str = "", minutes: int = 5) -> str:
+    return f"the next {_dur(w, minutes)}" + (f" {where}" if where else "")
 
 
 def plain(item: dict) -> str:
     """One plain-English sentence for any rule."""
-    return re.sub(r"\b(next|last|previous|first) 1 (?=day|hour)", r"\1 ", _plain(item))
+    return re.sub(r"\b(next|last|previous|first|Every) 1 (?=day|hour)", r"\1 ", _plain(item))
 
 
 def _plain(item: dict) -> str:
+    """One plain-English sentence for any rule family."""
     fam = item.get("family")
+    if str(fam).startswith("EXACT-"):
+        return _plain_exact(item)
     a = item.get("actor")
     if fam in ("CLOCK-LOC", "CLOCK-FLOC", "CLOCK-VOL") and a and len(a) >= 3:
         clk, kern, w = str(a[0]), str(a[1]), a[2]
@@ -220,6 +225,87 @@ def _plain(item: dict) -> str:
     return api.describe(item)
 
 
+_STATE_WORDS = {
+    "RET": "its own price move (in units of its normal size) over the last {d}", "MOVE": "its own price move over the last {d}",
+    "DOWN": "its distance from the high of the last {d}", "UP": "its distance from the low of the last {d}",
+    "FLOW": "its order flow over the last {d}",
+    "VOLR": "the size of its price moves over the last {d}",
+}
+
+
+_EXO_WORDS = {"volume": "the money volume"}
+
+
+def _exo_words(body: str) -> str:
+    return _EXO_WORDS.get(body.lower(), f"'{body}'")
+
+
+def _state_name(nm: str, minutes: int = 5) -> str:
+    if nm.startswith("DX_"):
+        body, w = nm[3:].rsplit("_", 1)
+        return f"the change of {_exo_words(body)} over the last {_dur(w, minutes)}"
+    if nm.startswith("X_"):
+        return _exo_words(nm[2:])
+    stem = nm.rstrip("0123456789")
+    return _STATE_WORDS.get(stem, nm).format(d=_dur(nm[len(stem):] or 1, minutes))
+
+
+def _state_words(q: dict, minutes: int = 5) -> str:
+    lv = 100 * float(q["level"])
+    side = "highest" if q["side"] == "upper" else "lowest"
+    return f"{_state_name(str(q['state']), minutes)} is among the {side} {lv:.3g}% of its recent past"
+
+
+def needs_first_bar(rows: list[dict]) -> int:
+    """How many verdict rows carry the warning of ``_late_warning``."""
+    return sum("WARNING: entered one bar later" in str(x.get("pattern")) for x in rows)
+
+
+def _late_warning(item: dict) -> str:
+    """A rule that needs the first bar is often no profit: the first price was never offered to anybody."""
+    pr = item.get("program") or {}
+    if pr.get("drive") == "none":
+        return ""                                              # a calendar day is known before the bar opens
+    q = item.get("economics") or {}
+    a, b = ((q.get(k) or {}).get("bp_per_trade") for k in ("all", "all_one_bar_later"))
+    if not a or b is None or a <= 0 or b >= 0.5 * a:
+        return ""
+    why = "a price that nobody could trade at" if int((item.get("program") or {}).get("bar_minutes", 5)) >= 1440 else "wide quotes or old prices"
+    return f". WARNING: entered one bar later, {max(0, round(100 * b / a))}% of the profit is left; {why} can cause this without a real edge"
+
+
+def _plain_exact(item: dict) -> str:
+    return _plain_rule(item) + _late_warning(item)
+
+
+def _plain_rule(item: dict) -> str:
+    p = item.get("program") or {}
+    minutes = int(p.get("bar_minutes", 5))
+    ker = str(p.get("kernel", ""))
+    up = ker.endswith("+")
+    what = ("volatility rises" if up else "volatility falls") if ker.startswith("VOL") else (
+        ("buying pressure follows" if up else "selling pressure follows") if ker.startswith("FLOW") else
+        ("price rises" if up else "price falls"))
+    when = _span(p.get("w_post", 1), minutes=minutes)
+    if int(p.get("entry_lag", 0) or 0):
+        when += f", entered {_dur(p['entry_lag'], minutes)} after the signal"
+    if item.get("family") in MORE:
+        return more_words(item["family"], p, ker[:4] if ker.startswith("FLOW") else "PRICE", up, when,
+                          lambda n: _dur(n, minutes), lambda n: _state_name(n, minutes))
+    if item.get("family") == "EXACT-STATE":
+        c = f" and {_state_words(p['cond'], minutes)}" if p.get("cond") else ""
+        return f"When {_state_words(p, minutes)}{c}: {what} over {when}"
+    if item.get("family") == "EXACT-CLOCK":
+        zone = {"UTC": "UTC", "NY": "New York time", "LON": "London time"}.get(p.get("zone"), p.get("zone"))
+        days = {"all": "Every day", "FIRST_FRIDAY": "On the first Friday", "LAST_BUSINESS_DAY": "On the last business day",
+                "MS": "On the first day of the month", "ME": "On the last day of the month", "D15": "On day 15",
+                "GOTOBI": "On gotobi days", "DATED_COL": "On the supplied dates"}.get(p.get("days"), _DAYS.get(p.get("days"), p.get("days")))
+        if p.get("trend_bars"):
+            what = ("price follows" if up else "price moves against") + f" the direction of its last {_dur(p['trend_bars'], minutes)}"
+        return f"{days} at {p.get('slot')} {zone}: {what} over {when}"
+    return f"Every {_dur(p.get('period_bars'), minutes)}: {what} over {when}"
+
+
 def _num(x) -> float | None:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and np.isfinite(x) else None
 
@@ -241,6 +327,7 @@ def verdicts(res: dict) -> list[dict]:
             c = next((k for k in kept if k.get("family") == fam), {})
             if c in kept:
                 kept.remove(c)
+        q = (item.get("economics") or {}).get("confirm") or {}
         out.append({
             "family": fam,
             "pattern": plain(item),
@@ -250,6 +337,8 @@ def verdicts(res: dict) -> list[dict]:
             "gain_bits_search": _num(item.get("S", item.get("G"))),
             "gain_bits_unseen": _num(c.get("G_confirm")),
             "p_unseen": _num(c.get("p_confirm")),
+            "bp_unseen": _num(q.get("bp_per_trade")),
+            "trades_unseen": q.get("trades"),
         })
     return out
 
@@ -298,7 +387,7 @@ def load(source, market: str = "um", start=None, end=None, days: int | None = No
         data = table_path(src, "for a coin, write the Binance symbol, for example BTCUSDT")
         if start or end:
             data = _between(data, start, end)
-        return data, src.stem, int(days or api.DEFAULT_DAYS)
+        return data, src.stem, int(days) if days else api._window(data, api.DEFAULT_DAYS)
     end_ts = _utc(end) if end else pd.Timestamp.now(tz="UTC").normalize()
     start_ts = _utc(start) if start else end_ts - pd.Timedelta(days=days or 180)
     sym = str(source).upper()
@@ -341,6 +430,10 @@ def check(
         if isinstance(holdout_days, bool) or not isinstance(holdout_days, (int, np.integer)) or int(holdout_days) < 1:
             raise ValueError("holdout_days must be a whole number of 1 or more")
         holdout_n = int(holdout_days)
+    if isinstance(source, (list, tuple)):
+        if len(source) != 1:
+            raise ValueError(f"needs one market, not {len(source)}; run it once for each market")
+        source = source[0]
     outd = view.out_dir(out)
     data, name, n_days = load(source, market, start, end, days)
     holdout, holdout_from, scan_data, scan_days = None, None, data, int(n_days)
@@ -415,7 +508,7 @@ def check(
         warnings.filterwarnings("ignore", message="Glyph .* missing")          # a file name in a script that the fonts do not have
         from .card import verdict_card
 
-        frame, _ = api.prepare(data, days=n_days)
+        frame = api.prepare(data, days=n_days)[0]
         paths["card"] = verdict_card(
             name, frame, res, outd / f"{name}_card.png",
             trade=trade if cost_bp is not None else None,

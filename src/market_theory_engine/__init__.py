@@ -1,4 +1,4 @@
-"""Market Theory Engine 1.3.1: causal forecasting, mechanism discovery, break dating, panel unwind, and market synthesis."""
+"""Market Theory Engine 1.4: causal forecasting, mechanism discovery, break dating, panel unwind, and market synthesis."""
 from .api import __version__, date, describe, forecast, prepare, scan, scan_panel
 from .baseline.generator import MTEGenV3
 from .config import DEFAULT_DAYS, EngineConfig, MIN_DAYS

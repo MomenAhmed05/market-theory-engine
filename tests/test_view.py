@@ -18,8 +18,13 @@ def test_small_helpers():
     assert view.when("2024-01-01 09:35") == "2024-01-01 09:35" and view.when(pd.Timestamp("2024-05-01", tz="UTC")) == "2024-05-01"
     assert view.small(0.0) == "< 1e-06" and view.small(0.0123) == "0.012" and view.small(None) == "-"
     assert [view.bar_name(x) for x in (5, 60, 240, 1440, None)] == ["5-minute", "1-hour", "4-hour", "daily", ""]
-    got = view.distinct([_row("A", 1.0), _row("B", 2.0), _row("A", 5.0)])
+    got = view.distinct([_row("A", 1.0), _row("B", 2.0), _row("A. WARNING: entered one bar later, 10% of the profit is left; x", 5.0)])
     assert [(i, n) for i, _, n in got] == [(2, 2), (1, 1)]
+
+
+def test_span_words():
+    it = {"family": "EXACT-CLOCK", "markets": ["market"], "program": {"kernel": "PRICE-", "days": "TUE", "zone": "UTC", "slot": "00:00", "w_post": 1, "bar_minutes": 1440}}
+    assert "over the next day" in check.plain(it) and " 1 day" not in check.plain(it)
 
 
 def _weekdays(n, seed=0):
@@ -27,19 +32,25 @@ def _weekdays(n, seed=0):
     return pd.DataFrame({"ts": pd.date_range("2012-01-02", periods=n, freq="B", tz="UTC"), "close": 100 * np.exp(np.cumsum(r))})
 
 
+def test_daily_forecast_command_covers_all_history(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    _weekdays(1500).to_csv("d.csv", index=False)
+    assert cli.main(["forecast", "d.csv", "-o", "f.csv"]) == 0 and len(pd.read_csv("f.csv")) > 1300
+    assert "RISK" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("args,word", [
     (["check", "nope.csv"], "file not found: nope.csv"), (["check", "x.py"], "not a .csv, .tsv or .parquet file"), (["forecast", "nope.csv"], "file not found"),
     (["panel", "nope.npy"], "file not found"), (["date", "d.csv", "--findings", "nope.json"], "file not found: nope.json"),
     (["forecast", "d.csv", "--horizons", "a"], "whole numbers"), (["forecast", "d.csv", "--horizons", "0"], "each horizon must be"),
     (["forecast", "d.csv", "-o", "f.txt"], "must end in"), (["scan", "d.csv", "--families", "NOPE"], "unknown rule family 'NOPE'"),
-    (["scan", "d.csv", "--days", "0"], "--days must be 1 or more"), (["scan", "d.csv", "-o", "."], "is a folder"), 
-    (["scan", "empty.csv"], "the file is empty"), (["scan", "fake.parquet"], "not a readable parquet file"),
+    (["scan", "d.csv", "--days", "0"], "--days must be 1 or more"), (["scan", "d.csv", "-o", "."], "is a folder"), (["scan", "d.csv", "d.csv"], "given twice"),
+    (["scan", "*.xyz"], "no file matches"), (["scan", "empty.csv"], "the file is empty"), (["scan", "fake.parquet"], "not a readable parquet file"),
     (["check", "d.csv", "-o", "x.py"], "is a file; give a folder"), (["check", "d.csv", "--start", "2040-01-01"], "no rows between"),
     (["check", "BTCUSDT", "--start", "32-13-2025"], "is not a date"), (["check", "BTCUSDT", "--start", "2090-01-01", "--end", "2090-05-01"], "in the future"),
     (["check", "BTC-USD"], "for example BTCUSDT"), (["generate", "d.csv", "--n-bars", "-5"], "--n-bars must be"), (["generate", "flat.csv"], "the price never changes"),
     (["date", "d.csv", "--findings", "list.json"], "not a findings file"), (["date", "d.csv", "--alpha", "2"], "--alpha must be"),
-    (["panel", "p1.npy"], "this one has 1 dimension"), (["panel", "nan.npy"], "has no numbers"),
-    (["check", "d.csv", "--cost-bp", "-1"], "--cost-bp must be 0 or more")])
+    (["panel", "p1.npy"], "this one has 1 dimension"), (["panel", "nan.npy"], "has no numbers"), (["check", "d.csv", "--cost-bp", "-1"], "--cost-bp must be 0 or more")])
 def test_wrong_input_gives_one_sentence(tmp_path, monkeypatch, capsys, args, word):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "x.py").write_text("", encoding="utf-8")
@@ -109,18 +120,6 @@ def test_generate_keeps_the_volume_column(tmp_path, monkeypatch, capsys):
     assert cli.main(["generate", "d.csv", "-o", "s.csv"]) == 0 and "volume" in pd.read_csv("s.csv")
 
 
-def test_last_complete_day_is_kept_for_longer_bars():
-    for freq, per_day in (("5min", 288), ("15min", 96), ("1h", 24), ("4h", 6)):
-        ts = pd.date_range("2025-01-01", periods=per_day * 70, freq=freq, tz="UTC")
-        s = api.build_stream(pd.DataFrame({"ts": ts, "close": 100 + np.sin(np.arange(len(ts)))}))
-        assert s.ts[-1].normalize() == ts[-1].normalize()
-
-
-def test_long_table_says_which_days_are_used():
-    notes = api.prepare(_weekdays(1500))[1]["notes"]
-    assert any("the last 730 days are used" in x for x in notes)
-
-
 def test_download_problems_give_one_sentence(tmp_path, monkeypatch):
     import urllib.error
 
@@ -136,8 +135,3 @@ def test_download_problems_give_one_sentence(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="damaged and is deleted"):
         check._read_zip(bad)
     assert not bad.exists()
-
-
-def test_report_names_the_limit_on_long_bars():
-    text = lambda m: "\n".join(view.patterns({"accepted": [], "world_meta": {"bar_minutes": m}}))
-    assert "misses most patterns" in text(1440) and "misses most patterns" in text(60) and "misses" not in text(5)

@@ -48,7 +48,7 @@ def _ar_feats(u: np.ndarray) -> np.ndarray:
 
 
 class MTEGenV3:
-    """B2C_ASYM generative twin of the Market Theory Engine v1.3."""
+    """B2C_ASYM generative twin of the Market Theory Engine."""
 
     def __init__(self, harmonics: int = 4, raw_dense_bins: bool = False):
         self.harmonics = int(harmonics)

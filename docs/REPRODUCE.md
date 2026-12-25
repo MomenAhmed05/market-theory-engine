@@ -1,12 +1,12 @@
 # Check MTE yourself
 
-These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine 1.3.0` end-to-end.
+These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine` 1.4.0 end-to-end.
 
 ## 1. Install and forecast (under 1 minute)
 
 ```bash
-pip install "market-theory-engine==1.3.0"
-python -c "import market_theory_engine as m; print(m.__version__)"   # 1.3.0
+pip install "market-theory-engine==1.4.0"
+python -c "import market_theory_engine as m; print(m.__version__)"   # 1.4.0
 ```
 
 Run `examples/quickstart.py`:
@@ -15,7 +15,7 @@ Run `examples/quickstart.py`:
 python examples/quickstart.py
 ```
 
-It generates 90 days of synthetic 5-minute bars and prints the past-only Student-t density and 12-bar variance forecast (`mu_bp`, `sigma_bp`, `dof`, `var_bp2`, `var_12_bp2`). First use compiles Numba kernels once (~5–10 seconds).
+It generates 150 days of synthetic 5-minute bars and prints the past-only Student-t density and 12-bar variance forecast (`mu_bp`, `sigma_bp`, `dof`, `var_bp2`, `var_12_bp2`). First use compiles Numba kernels once (~5–10 seconds).
 
 ## 2. Planted mechanism discovery & break dating (~30–60 seconds)
 
@@ -41,7 +41,7 @@ Expected: one accepted program at weekday 14:00 UTC (`CLOCK-LOC`), passing both 
 
 ## 3. Pure noise spot check (under 30 seconds)
 
-Set the planted bump to `0.0` with `days=90`. Expected: `res["accepted"]` is empty. (On 1,000 realistic-background noise worlds, v1.3.0 had 3 false claims = `0.30%`.)
+Set the planted bump to `0.0` with `days=90`. Expected: `res["accepted"]` is empty. (On 1,000 realistic-background noise worlds, the default scan made a false claim in 0; before the last repair in 6 = `0.60%`.)
 
 ## 4. Hidden forced seller vs permanent repricing (under 1 second)
 

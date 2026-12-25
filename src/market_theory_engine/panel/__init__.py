@@ -1,4 +1,4 @@
-"""Panel-level latent mechanism detectors for Market Theory Engine v1.3."""
+"""Panel-level latent mechanism detectors for Market Theory Engine."""
 from .unwind import holdings, online_unwind_score, residualize_panel, scan_panel, shapes, window_gain
 
 __all__ = [

@@ -1,8 +1,8 @@
 """Residual OOV 2.0: self-contained residual propose-distill-verify family.
 
-Key upgrades over v1.1/v1.2:
+How it works:
   1. Predicts next-bar ``B*`` residuals (z_r[t+1], |z_r[t+1]|, z_f[t+1]), NOT raw returns/flow.
-  2. Self-contained whole-day circular-shift Spearman gate on the last 1/3 gate window —
+  2. Self-contained whole-day circular-shift Spearman gate on the last 1/3 gate window:
      requires NO external 402-world generator pool and stays calibrated on ANY unseen generator.
   3. Distills passing heads into the best 1-feature tail OR 2-feature conjunction (depth-2 rule,
      transparently charged +log2(#pairs) in l_struct).
@@ -225,7 +225,7 @@ def _distill_rules_topk(
     top1.sort(key=lambda d: -d["f1"])
     out = [{k: v for k, v in d.items() if k != "col_idx"} | {"depth": 1} for d in top1[: max(1, int(top_k))]]
 
-    # Check depth-2 conjunction among top-10 marginal features (captures rare AND interactions!)
+    # Check depth-2 conjunction among top-10 marginal features (captures rare AND interactions)
     best2 = None
     top_pair_cands.sort(key=lambda d: -d["f1"])
     cand = top_pair_cands[: min(10, len(top_pair_cands))]

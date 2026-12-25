@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import pathlib
 import re
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -90,12 +91,15 @@ def times(x: pd.Series, notes: list[str]) -> pd.Series:
                 notes.append(f"times are Unix {word}")
                 return pd.to_datetime(num, unit=unit, utc=True)
         return x
-    if pd.to_datetime(x, utc=True, errors="coerce").notna().all():
+    with warnings.catch_warnings(record=True) as slow:                # pandas could not guess the format from the first time
+        warnings.simplefilter("always")
+        d = pd.to_datetime(x, utc=True, errors="coerce")
+    if d.notna().all():
         p = x.astype("string").str.extract(_D3.pattern)
         a, b = pd.to_numeric(p[0], errors="coerce"), pd.to_numeric(p[1], errors="coerce")
         if p.notna().all(axis=None) and (a <= 12).all() and (b <= 12).all() and a.nunique() > 1 and b.nunique() > 1:
             notes.append(f"dates such as {str(x.iloc[0])!r} are read as month first; write 2024-01-31 if the day comes first")
-        return x
+        return d if slow else x
     d = pd.to_datetime(x, utc=True, errors="coerce", dayfirst=True, format="mixed")
     p = x.astype("string").str.extract(_D3.pattern)
     a, b = pd.to_numeric(p[0], errors="coerce"), pd.to_numeric(p[1], errors="coerce")

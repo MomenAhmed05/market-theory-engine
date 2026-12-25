@@ -28,12 +28,12 @@ def _make_synth_df(days: int = 120, seed: int = 42, plant_clock: bool = False) -
 
 
 def test_exports_and_mcp_tools():
-    assert mte.__version__ == "1.3.1"
+    assert mte.__version__.startswith("1.4.0")
     for sym in ("scan", "forecast", "date", "scan_panel", "tradeable", "describe", "prepare", "MTEGenV3"):
         assert hasattr(mte, sym)
-    assert len(mcp_server.TOOLS) == 6
+    assert {f.__name__ for f in mcp_server.TOOLS} == {"mte_check", "mte_check_file", "mte_forecast", "mte_date_file", "mte_panel_file", "mte_scorecard"}
     sc = mcp_server.mte_scorecard()
-    assert "1.3.0" in sc and "72/72" in sc and "3/1,000" in sc and "51/116" in sc and "0/51" in sc
+    assert "1.3.0" in sc and "72/72" in sc and "0/1,000" in sc and "51/116" in sc and "0/51" in sc
 
 
 def test_scan_json_serializable_and_grids_cache(tmp_path: pathlib.Path, monkeypatch):
@@ -304,9 +304,9 @@ def test_gpd_fallback_and_oov_exclude_cols():
     assert r_all is not None and r_all["feature"] == "az0"
     assert r_exc is not None and r_exc["feature"] == "z0"
 
-    for bad in (12, 16, 18, 24, 32, 36, 48, 72, 96, 144, 192, 288, 384, 432, 576):
+    for bad in (12, 16, 18, 24, 32, 36, 48, 64, 72, 96, 108, 144, 192, 288, 384, 432, 576):
         assert bad not in families.PERIODS
-    for good in (17, 25, 60, 84, 108):
+    for good in (17, 25, 60, 84):
         assert good in families.PERIODS
 
     z0_arr = F["z0"].to_numpy()
@@ -319,3 +319,60 @@ def test_gpd_fallback_and_oov_exclude_cols():
     assert not any(r["feature"] == "bad_blk" and r["side"] == 1 for r in rules_mb)
     ef = oov._exp_fwd_target(np.arange(20, dtype=np.float64), w=6, decay=0.7)
     assert np.isfinite(ef[0]) and np.isnan(ef[-1]) and ef[0] > 1.0 and ef[0] < 6.0
+
+
+def test_card_texts_fit_and_keep_the_level(tmp_path):
+    from PIL import Image
+
+    from market_theory_engine import card
+
+    s = ("When its price move over the last 15 minutes is among the lowest 5% of its recent past: buying pressure "
+         "follows over the next 3 five-minute bars (15 minutes)")
+    assert card._short(s)[:2] == ("Lowest 5%: price move, last 15 minutes", "Buying pressure follows over the next 15 minutes")
+    assert all(card._width(x, "sans", 17) <= 300 for x in card._wrap("word " * 60, "sans", 17, 300))
+    ts = pd.date_range("2024-01-01", periods=5000, freq="5min", tz="UTC")
+    frame = pd.DataFrame({"ts": ts, "close": 100 + np.sin(np.arange(5000) / 200)})
+    res = {"accepted": [], "families": {}, "search_end": str(ts[3000]), "world_meta": {"start": str(ts[0]), "end": str(ts[-1]), "days": 18, "n_bars": 5000}}
+    out = card.verdict_card("TESTUSDT_um", frame, res, tmp_path / "c.png")
+    assert Image.open(out).size == (2160, 2700)
+
+
+def test_window_text_shows_the_days_in_the_file():
+    from market_theory_engine.report import _span
+
+    meta = {"start": "2023-04-21 00:00:00+00:00", "end": "2023-10-17 23:55:00+00:00", "days": 730, "n_bars": 51840, "bar_minutes": 5}
+    assert _span(meta) == "180 days, 51,840 5-minute bars"
+    assert _span({"days": 730, "n_bars": 10}) == "730 days, 10 bars"
+
+
+def test_last_day_is_kept_when_it_is_complete():
+    from market_theory_engine.stream import build_stream
+
+    for freq, per_day, hours in (("5min", 288, None), ("1h", 24, None), ("4h", 6, None), ("1h", 24, (14, 20))):
+        ts = pd.date_range("2024-01-01", periods=per_day * 70, freq=freq, tz="UTC")
+        if hours:
+            ts = ts[(ts.hour >= hours[0]) & (ts.hour <= hours[1])]
+        d = pd.DataFrame({"ts": ts, "close": 100 + np.sin(np.arange(len(ts)))})
+        end = lambda q: pd.DatetimeIndex(build_stream(q, days=None, presample_days=5).ts)[-1].normalize()
+        assert end(d) == ts[-1].normalize(), (freq, hours)
+        assert end(d.iloc[:-1]) == ts[-1].normalize() - pd.Timedelta(days=1), (freq, hours)
+
+
+def test_round_price_levels_use_no_later_price():
+    """The size of a round level follows the price at that bar. A later price must not change it."""
+    from market_theory_engine.config import EngineConfig
+    from market_theory_engine.discovery.families import _round_step, _sx_state_vars
+    from market_theory_engine.stream import build_stream
+
+    assert np.allclose(_round_step(np.array([0.11, 0.24, 0.3, 0.8, 0.6, 9.0])), [0.1, 0.25, 0.25, 1.0, 0.5, 10.0])
+    n, cut = 70 * 288, 50 * 288
+    ts = pd.date_range("2024-01-01", periods=n, freq="5min", tz="UTC")
+    r = np.random.default_rng(4).standard_t(5, n) * 1e-3
+    out = []
+    for up in (0.0, 3e-4):                                                  # the second future rises about sixfold
+        s = build_stream(pd.DataFrame({"ts": ts, "close": 100 * np.exp(np.cumsum(r + up * (np.arange(n) >= cut)))}), days=None)
+        z = np.zeros(s.ts.size)
+        out.append(_sx_state_vars(s, z, z, EngineConfig()))
+    for k in ("RLVL_0.005", "RLVL_0.01", "RLVL_0.025"):
+        a, b = (np.asarray(o[k], float) for o in out)
+        assert np.array_equal(a[: cut + 1], b[: cut + 1], equal_nan=True) and not np.array_equal(a, b, equal_nan=True)

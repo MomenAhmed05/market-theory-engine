@@ -13,7 +13,7 @@ import pandas as pd
 import market_theory_engine as mte
 
 
-def synthetic_bars(days=90, seed=7):
+def synthetic_bars(days=150, seed=7):
     """Generate 5-minute bars with a planted 14:00 UTC weekday return effect."""
     rng = np.random.default_rng(seed)
     n = days * 288
@@ -31,7 +31,7 @@ def synthetic_bars(days=90, seed=7):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--days", type=int, default=90, help="window length in days (minimum 60)")
+    ap.add_argument("--days", type=int, default=150, help="window length in days (minimum 60)")
     ap.add_argument("--scan", action="store_true", help="also run mechanism discovery and break dating")
     args = ap.parse_args(argv)
 

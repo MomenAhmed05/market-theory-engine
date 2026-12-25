@@ -1,4 +1,4 @@
-"""Unified zero-global typed discovery engine for Market Theory Engine v1.3."""
+"""Unified zero-global typed discovery engine for Market Theory Engine."""
 from .fitting import Fit, adjusted_z, design, fit, lrv_ratios, screen_arrays, screen_gain
 from .nulls import run_sequential, sample_non_day_shifts, whole_week_shift_check
 from .program import Program, bar_scores, episode_bars

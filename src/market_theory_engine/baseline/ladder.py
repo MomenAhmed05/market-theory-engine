@@ -19,13 +19,14 @@ import pandas as pd
 
 from ..config import EngineConfig
 from ..stream import MarketStream
-from . import garch_fast, seasonal, student_t
+from . import garch_fast, hx, intraday, seasonal, student_t
 
 FLOW_WIN = (12, 48, 288, 2016)
 RET_WIN = (48, 288)
 RET_WIN_LONG = (48, 288, 864, 2016)
 CLIP_SD = 8.0
 HUBER_K = 1.345
+HX_DAY_PRIOR = 50.0
 
 
 def _lag(a: np.ndarray, k: int) -> np.ndarray:
@@ -107,6 +108,10 @@ def _finish(x: np.ndarray, mu: np.ndarray, sig: np.ndarray, nu: np.ndarray) -> d
 def code_length(model: dict, F: dict) -> tuple[float, int]:
     sc = (F["blk"] >= 0) & np.isfinite(model["ll"])
     return float(-np.sum(model["ll"][sc])), int(np.sum(sc))
+
+
+class TooShort(ValueError, RuntimeError):
+    """The table holds too few bars for any model."""
 
 
 def to_grid(model: dict, F: dict, key: str = "ll") -> np.ndarray:
@@ -209,7 +214,7 @@ def factor_arrays(
     b0 = int(non_pre.min()) if non_pre.size else int(b.min())
     blk = np.where(pres, -1, b - b0).astype(np.int64)
 
-    # Adapt lag horizons on daily bars (no 2016-day lag!), or zero slopes if intercept_only.
+    # Adapt lag horizons on daily bars (a 2016-bar lag would be 8 years), or zero slopes if intercept_only.
     if intercept_only and factor == "r":
         lags = np.zeros((idx.size, 0), dtype=np.float64)
         lm = np.zeros((idx.size, 0), dtype=np.float64)
@@ -241,13 +246,15 @@ def factor_arrays(
         "dow": s.dow[idx].astype(np.int64),
         "lags": lags,
         "lm": lm,
+        "vol": s.volume[idx].astype(np.float64),
+        "day": s.day_index[idx].astype(np.int64),
         "n_grid": n,
         "bar_steps": s.bar_steps,
     }
 
 
 def _min_past_bars(bar_steps: int) -> int:
-    """Adaptive minimum past bars before scoring begins (fixes >1yr skip on daily data!)."""
+    """Adaptive minimum past bars before scoring begins. A fixed bar count would skip years of daily data."""
     if bar_steps >= 288:
         return 60
     if bar_steps >= 48:
@@ -311,11 +318,13 @@ def run_member(
     is_har = member.startswith("B1HAR")
     is_b2c = member.startswith("B2C")
     is_tgas = member.startswith("B1MT")
+    is_hx = member.startswith("B1HX")
+    is_ix = member.startswith("B1IX")
     use_exo = bool(is_b2c and x_exo is not None and x_exo.shape[0] == n and np.any(x_exo != 0.0))
 
     start = None
     params = []
-    # Cache key for Huber IRLS + seasonal table (shared across TGAS / GARCH-t / B2C with same (D, zone)!)
+    # Cache key for Huber IRLS + seasonal table (shared across TGAS / GARCH-t / B2C with same (D, zone))
     ckey = (D.shape[1], int(flow_tod_mean), id(bins), int(is_daily)) if cache is not None else None
 
     for b in _blocks(blk):
@@ -351,13 +360,46 @@ def run_member(
             if cache is not None:
                 cache[(ckey, b)] = (loc, sv)
 
+        if is_hx and is_daily and cfg.daily_day_factor:
+            # weekend width: differs from 1 only when the market also trades Saturday or Sunday; pulled towards 1
+            # with the weight of HX_DAY_PRIOR days, because a short history holds few weekends
+            tab = seasonal.seasonal_w(x[tr] - loc[tr], bins[tr], dt[tr], shrink=cfg.season_shrink,
+                                      harmonics=cfg.season_harmonics)
+            cnt = np.bincount(dt[tr], minlength=3)[:, None]
+            sv = np.maximum(((cnt * tab + HX_DAY_PRIOR) / (cnt + HX_DAY_PRIOR))[dt, bins], 0.05)
+
         w0 = tr[max(0, tr.size - cfg.garch_cap)]
         iw = np.arange(w0, int(tr[-1]) + 1)
         e_win = (x[iw] - loc[iw]) / sv[iw]
         ir = np.arange(w0, int(te[-1]) + 1)
         e_run = (x[ir] - loc[ir]) / sv[ir]
 
-        if is_b0:
+        if is_ix or is_hx:
+            e_mem = hx.limited(e_run, e_win.size)
+        if is_ix:
+            after = (bins[ir[-1]] + bar_steps) % 288 if ir[-1] + 1 >= n else bins[ir[-1] + 1]
+            Fh = intraday.features(e_mem, np.r_[bins[ir], after], F["vol"][ir], intraday.bars_per_day(F["day"][iw]), e_win.size)
+            g = hx.fit(Fh[: e_win.size], e_mem[: e_win.size], start=start)
+            start = g["raw"]
+            h_te = hx.scale(Fh[te - w0], g) ** 2
+            if vh:
+                hx.multi_step(vh, te, sv ** 2, e_mem, hx.scale(Fh[te - w0 + 1], g) ** 2, g["nu"],
+                              cfg.intraday_forecast_persistence)
+            g = {"mu": 0.0, "nu": g["nu"], "raw": g["raw"], "h0": float(np.var(e_win)) + 1e-12,
+                 **{f"w{j}": float(v) for j, v in enumerate(g["w"])}}
+            h_floor = 1e-6 * g["h0"]
+        elif is_hx:
+            Fh = hx.features(e_mem)
+            g = hx.fit(Fh[: e_win.size], e_mem[: e_win.size], start=start, ridge=cfg.daily_forecast_ridge)
+            start = g["raw"]
+            h_te = hx.scale(Fh[te - w0], g) ** 2
+            if vh:
+                hx.multi_step(vh, te, sv ** 2, e_mem, hx.scale(Fh[te - w0 + 1], g) ** 2, g["nu"],
+                              cfg.daily_forecast_persistence)
+            g = {"mu": 0.0, "nu": g["nu"], "raw": g["raw"], "h0": float(np.var(e_win)) + 1e-12,
+                 **{f"w{j}": float(v) for j, v in enumerate(g["w"])}}
+            h_floor = 1e-6 * g["h0"]
+        elif is_b0:
             g = garch_fast.fit_b0_t_fast(e_win, start=start)
             start = g["raw"]
             h_floor = 1e-6 * max(float(g["h0"]), 1e-12)
@@ -493,12 +535,16 @@ def ladder(
     cfg: EngineConfig | None = None,
     H: tuple[int, ...] = (),
     causal_return: bool | None = None,
+    past_choice: bool = False,
 ) -> tuple[dict[str, str], dict[str, dict[str, float]], dict[str, dict[str, np.ndarray]]]:
-    """Run the prequential MDL ladder over all configured members x zones."""
+    """Run the prequential MDL ladder over all configured members x zones.
+
+    ``past_choice``: for returns, average all members, weighted by their score over all earlier days, so that no later bar
+    takes part. Without it one member, the best over the whole table, serves all days.
+    """
     cfg = cfg or EngineConfig()
     cr = cfg.causal_return_forecast if causal_return is None else bool(causal_return)
     zones = ("UTC",) if s.bar_steps >= 288 else cfg.bstar_zones
-    cache: dict = {}
     best: dict[str, str] = {}
     bits: dict[str, dict[str, float]] = {}
     grids: dict[str, dict[str, np.ndarray]] = {}
@@ -526,21 +572,47 @@ def ladder(
                     specs.append(f"{mem}+PK@{z}")
                 if fac == "r" and s.bar_steps < 288 and cfg.use_vol_surprise_mdl and np.isfinite(s.volume).any() and mem.startswith("B2C") and not mem.endswith("0"):
                     specs.append(f"{mem}+VS@{z}")
-        cand = {}
-        for sp in specs:
-            m, F = fit_member(s, fac, sp, cfg, H=H if fac == "r" else (), cache=cache, causal_return=cr)
-            cl, cnt = code_length(m, F)
-            if cnt > 0 and math.isfinite(cl):
-                cand[sp] = (cl, m, F)
+        keys = ("z", "nu", "mu", "sig") + (tuple(f"vh{int(h)}" for h in H) if fac == "r" else ())
+        found = {}
+        for z in zones:                 # zone by zone: members share regressions inside a zone only, so the store can be emptied
+            cache = {}
+            for sp in (x for x in specs if x.endswith(f"@{z}")):
+                m, F = fit_member(s, fac, sp, cfg, H=H if fac == "r" else (), cache=cache, causal_return=cr)
+                cl, cnt = code_length(m, F)
+                if cnt > 0 and math.isfinite(cl):
+                    found[sp] = (cl, {k: to_grid(m, F, k) for k in ("ll", *keys)})
+        cand = {sp: found[sp] for sp in specs if sp in found}
         if not cand:
-            raise RuntimeError(f"no valid baseline member for factor {fac}")
+            raise TooShort(f"the table is too short for a forecast: {int(np.isfinite(s.r).sum())} usable bars. Give at least a year of daily bars, or some months of shorter bars")
         pick = min(cand, key=lambda k: cand[k][0])
         best[fac] = pick
         bits[fac] = {k: v[0] for k, v in cand.items()}
-        _, m_pick, F_pick = cand[pick]
-        keys = ("z", "nu", "mu", "sig") + (tuple(f"vh{int(h)}" for h in H) if fac == "r" else ())
-        grids[fac] = {k: to_grid(m_pick, F_pick, k) for k in keys}
+        if fac == "r" and past_choice and len(cand) > 1:
+            w = _past_weights(np.stack([g["ll"] for _, g in cand.values()]), np.asarray(s.ts_sec) // 86_400)
+            grids[fac] = {k: _average([g[k] for _, g in cand.values()], w, how)
+                          for k, how in (("mu", "plain"), ("nu", "harmonic"), *((k, "geometric") for k in keys if k not in ("z", "mu", "nu")))}
+            grids[fac]["z"] = (np.asarray(s.r, dtype=np.float64) - grids[fac]["mu"]) / grids[fac]["sig"]
+        else:
+            grids[fac] = {k: cand[pick][1][k] for k in keys}
     return best, bits, grids
+
+
+def _past_weights(ll: np.ndarray, day: np.ndarray, bits: float = 10.0) -> np.ndarray:
+    """Weights of the members (rows) on every bar: equal on the first day, then doubled for each ``bits`` of lead in the total score of earlier days."""
+    total = np.cumsum(np.where(np.isfinite(ll).all(0), ll, 0.0), axis=1)
+    i = np.flatnonzero(np.r_[True, day[1:] != day[:-1]])
+    past = np.where(i > 0, total[:, np.maximum(i - 1, 0)], 0.0)
+    w = 2.0 ** np.maximum((past - past.max(0)) / bits, -60.0)
+    return np.repeat(w / w.sum(0), np.diff(np.r_[i, len(day)]), axis=1)
+
+
+def _average(rows: list[np.ndarray], w: np.ndarray, how: str) -> np.ndarray:
+    """Weighted average of the members' forecasts; NaN where a member has none."""
+    out = np.zeros(w.shape[1])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for x, v in zip(rows, w):
+            out += v * (np.log(x) if how == "geometric" else 1.0 / x if how == "harmonic" else x)
+        return np.exp(out) if how == "geometric" else 1.0 / out if how == "harmonic" else out
 
 
 def moment_variance(

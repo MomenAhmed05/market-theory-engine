@@ -1,17 +1,19 @@
-"""Immutable configuration for Market Theory Engine v1.3.
-
-Replaces all module-level mutable globals from earlier versions with a single frozen dataclass.
+"""Immutable configuration for Market Theory Engine.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 
-DEFAULT_DAYS = 730
+class _Default(int):
+    """A window that the user did not choose. Daily scans may then use more history."""
+
+
+DEFAULT_DAYS = _Default(730)
 MIN_DAYS = 60
 PRESAMPLE_DAYS = 20
 
-# Active default families (dead FLOW-STATE removed so it does not consume Bonferroni alpha or CPU).
+# Default families. Each one shares the false-claim budget, so an unproductive family costs power.
 DEFAULT_FAMILIES = (
     "CLOCK-LOC",
     "CLOCK-FLOC",
@@ -47,6 +49,13 @@ class EngineConfig:
     bstar_members: tuple[str, ...] = DEFAULT_BSTAR_MEMBERS
     daily_bstar_members: tuple[str, ...] = DEFAULT_DAILY_BSTAR_MEMBERS
     daily_ridge_lambda: float = 10.0
+    daily_forecast_member: str = "B1HX0"  # forecast() on daily or coarser bars; "" = old behaviour (ladder pick)
+    daily_day_factor: bool = True         # weekend width factor for the daily forecast model
+    daily_forecast_ridge: float = 100.0   # pull of the daily weights towards hx.PRIOR (fades as history grows)
+    daily_forecast_persistence: float = 0.95   # many days ahead: share of the gap to the long-run level kept per bar
+    intraday_forecast_member: str = "B1IX@NY"  # forecast() on 60-minute to 4-hour bars: second model, share by past score; "" = old behaviour (ladder pick)
+    short_bar_forecast_member: str = "B1IX@NY"  # forecast() on 5- and 15-minute bars: second model for the next hour, share by past score; "" = old behaviour
+    intraday_forecast_persistence: float = 0.98   # many bars ahead: share of the gap to the long-run level kept per bar
     bstar_zones: tuple[str, ...] = DEFAULT_ZONES
     bstar_force: str = DEFAULT_BSTAR_FORCE
     season_shrink: bool = True
@@ -79,7 +88,7 @@ class EngineConfig:
     dated_vol: bool = True               # allow VOL kernel in DATED family (+1 bit in l_struct)
     oov: bool = False
 
-    # State-X upgrades
+    # State-X
     statex_levels: tuple[float, ...] = (0.05, 0.01, 0.001)
     statex_wposts: tuple[int, ...] = (3, 6, 12, 24, 72)
     statex_exclude: tuple[str, ...] = ("SHOCK",)
@@ -95,6 +104,25 @@ class EngineConfig:
     own_flow_background: bool = True
     vol_rival: bool = True
 
+    # Exact search
+    exact: bool = False                  # add the exact whole-day-flip families (always on from bars of one hour)
+    exact_families: tuple[str, ...] = ("EXACT-STATE", "EXACT-CLOCK", "EXACT-CYCLE", "EXACT-DRIVE", "EXACT-SIGNED")
+    exact_targets: tuple[str, ...] = ("PRICE", "FLOW", "VOL")
+    exact_entry_lag: int = 0             # bars between the signal and the entry
+    exact_levels: tuple[float, ...] = (0.05, 0.01, 0.002)
+    exact_wposts: tuple[int, ...] = (3, 12, 48)
+    exact_clock_wposts: tuple[int, ...] = (1, 3, 6, 12, 24)
+    exact_order: int = 1                 # 2 = also "extreme state AND a second state in its outer third"
+    exact_pair_level: float = 0.01       # only levels at or below this one get a second condition
+    exact_search_alpha: float = 0.20     # loose search; the claim itself is decided on unseen data at alpha
+    exact_alpha: float = 0.001           # total false-claim budget of one exact search (search and check together)
+    exact_confirm_cap: float = 0.01      # the final check is never easier than this, however strong the search was
+    exact_search_p: float = 0.005        # a rule needs at least this search evidence to reach the final check
+    exact_day_harmonics: int = 8         # smooth daily shape removed from volatility and flow before clock tests
+    exact_flips: int = 500
+    exact_max_rules: int = 25
+    exact_seed: int = 90_000_001
+    exact_bstar: tuple[str, str] = ("B2C@UTC", "B1MT@UTC")   # fixed baseline ("ladder" = full ladder)
+
     # Execution
-    n_jobs: int = 1
     extra: dict = field(default_factory=dict)

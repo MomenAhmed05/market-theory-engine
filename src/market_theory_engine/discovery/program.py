@@ -189,7 +189,7 @@ def _prefix_r(r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def episode_bars(s: MarketStream, prog: Program | dict, cond_set: tuple[str, ...] = ()) -> np.ndarray:
-    """Sorted unique episode bar indices of any v1.3 Program."""
+    """Sorted unique episode bar indices of any Program."""
     p = as_program(prog)
     n = s.ts.size
     valid = s.valid

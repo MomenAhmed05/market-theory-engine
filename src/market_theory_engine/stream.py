@@ -47,7 +47,16 @@ def infer_bar_steps(ts_index: pd.DatetimeIndex) -> int:
     diffs = diffs[diffs > 0]
     if diffs.size == 0:
         return 1
-    return max(1, int(round(float(np.median(diffs)) / float(BASE_STEP_SEC))))
+    return max(1, int(round(_spacing(diffs) / float(BASE_STEP_SEC))))
+
+
+def _spacing(diffs: np.ndarray) -> float:
+    """Seconds between two bars: the median gap. When many bars are missing the median is too long; then the most common
+    shorter gap counts, if at least a quarter of all gaps have it."""
+    mid = float(np.median(diffs))
+    v, n = np.unique(diffs, return_counts=True)
+    k = int(np.argmax(n))
+    return float(v[k]) if v[k] < mid and n[k] >= 0.25 * diffs.size else mid
 
 
 def _local_tod(grid: pd.DatetimeIndex, tz: str) -> np.ndarray:
@@ -74,13 +83,14 @@ def _read_any(data) -> tuple[pd.DataFrame, str]:
     return tidy(df, notes), path.stem
 
 
-def table_path(source, hint: str = "coin symbols work with mte check only") -> pathlib.Path:
+def table_path(source, hint: str = "for a coin, use its symbol: mte check BTCUSDT") -> pathlib.Path:
     """The path of a table file, or one clear sentence why it cannot be used."""
     p = pathlib.Path(source)
     if not p.exists():
         raise FileNotFoundError(f"file not found: {p}" + ("" if p.suffix else f"; {hint}"))
     if p.is_dir():
-        raise ValueError(f"no .csv or .parquet file in folder {p}")
+        some = any(q.suffix.lower() in TABLES for q in p.iterdir())
+        raise ValueError(f"{p} is a folder; give one file" if some else f"no .csv or .parquet file in folder {p}")
     if p.suffix.lower() not in TABLES:
         raise ValueError(f"{p.name}: not a .csv, .tsv or .parquet file")
     return p
@@ -235,7 +245,7 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
     if len(work) > 2:
         diffs = np.diff(to_epoch_sec(ts_idx))
         diffs = diffs[diffs > 0]
-        bar_min = float(np.median(diffs)) / 60.0 if diffs.size else 5.0
+        bar_min = _spacing(diffs) / 60.0 if diffs.size else 5.0
     else:
         bar_min = 5.0
     if bar_min < 5.0 - 1e-9:
@@ -243,7 +253,7 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
         ts_idx = pd.DatetimeIndex(work["ts"])
         notes.append(f"{f'{bar_min:g}-minute' if bar_min >= 1 else f'{60 * bar_min:g}-second'} bars are joined to 5-minute bars")
         gaps = np.diff(to_epoch_sec(ts_idx))
-        bar_min = float(np.median(gaps)) / 60.0 if gaps.size else 5.0
+        bar_min = _spacing(gaps) / 60.0 if gaps.size else 5.0
     if abs(bar_min / 5.0 - round(bar_min / 5.0)) > 1e-6:
         raise ValueError(f"bars are {bar_min:g} minutes apart; use a multiple of 5 minutes")
     off = (ts_idx.second != 0) | (ts_idx.minute % 5 != 0)

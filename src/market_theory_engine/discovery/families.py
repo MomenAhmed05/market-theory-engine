@@ -1,4 +1,4 @@
-"""Zero-global unified discovery families for Market Theory Engine v1.3.
+"""Zero-global unified discovery families for Market Theory Engine.
 
 Implements:
   - CLOCK-LOC / CLOCK-VOL / CLOCK-FLOC (UTC + DST-aware NY/LON + weekday/gotobi masks + HierClassPrior)
@@ -1675,7 +1675,7 @@ def run_clock_ret(
     sgn_ok = {T: x[ok_slot] for T, x in sgn.items()}
     l_struct = 1.0 + math.log2(len(tod_z) * DAY * len(CR_TS) * len(kernels) * len(CR_MODES))
 
-    # Precompute static window sums & denominator bins ONCE across all zones (zone-independent ps_ok!)
+    # Precompute static window sums & denominator bins once: they do not depend on the zone
     ps_ok: dict[tuple[str, str, int], np.ndarray] = {}
     im_bin: dict[tuple[str, str, str, int], np.ndarray] = {}
     pen_bin: dict[tuple[str, str, str, int], np.ndarray] = {}
@@ -1826,7 +1826,7 @@ def clockret_confirm(
 # ---------------------------------------------------------------------------
 PERIODS = sorted(
     d for d in (set(range(12, 73)) | set(range(75, 577, 3)))
-    if DAY % d != 0 and DAY // math.gcd(DAY, d) > 3
+    if DAY % d != 0 and DAY // math.gcd(DAY, d) > 12        # a cycle that meets only 12 times of day or fewer copies the daily volatility pattern
 )
 W_POST_P = (1, 3, 6)
 K_PROP = 40
@@ -2101,6 +2101,15 @@ def _sx_kclass(ker: str) -> str:
     return "VOL" if ker == "VOL" else ("FLOW" if ker.startswith("FLOW") else "LOC")
 
 
+def _round_step(x: np.ndarray) -> np.ndarray:
+    """The round number (1, 2, 2.5 or 5 times a power of ten) nearest to ``x``, bar by bar, so no later price takes part."""
+    ten = 10.0 ** np.floor(np.log10(x))
+    nice = np.array([1.0, 2.0, 2.5, 5.0, 10.0])
+    mid = np.sqrt(nice[1:] * nice[:-1])
+    q = np.isfinite(ten)
+    return np.where(q, nice[np.searchsorted(mid, np.where(q, x / ten, 1.0))], np.nan) * ten
+
+
 def _sx_state_vars(s: MarketStream, zr: np.ndarray, zf: np.ndarray, cfg: EngineConfig) -> dict[str, np.ndarray]:
     n = s.r.size
     r0 = np.where(np.isfinite(s.r), s.r, 0.0)
@@ -2123,11 +2132,9 @@ def _sx_state_vars(s: MarketStream, zr: np.ndarray, zf: np.ndarray, cfg: EngineC
     close = np.asarray(s.close, dtype=np.float64)
     if np.isfinite(close).any():
         lastc = np.r_[np.nan, close[:-1]]
-        med = float(np.nanmedian(close))
-        if med > 0:
-            for frac in (0.005, 0.01, 0.025):
-                step = med * frac
-                out[f"RLVL_{frac}"] = (lastc / step) - np.round(lastc / step)
+        for frac in (0.005, 0.01, 0.025):
+            step = _round_step(np.where(lastc > 0, lastc, np.nan) * frac)
+            out[f"RLVL_{frac}"] = (lastc / step) - np.round(lastc / step)
         lc = pd.Series(np.log(np.where(close > 0, close, np.nan))).ffill()
         prev_max = lc.shift(2).rolling(288, min_periods=144).max().to_numpy()
         prev_min = lc.shift(2).rolling(288, min_periods=144).min().to_numpy()
@@ -2310,7 +2317,7 @@ def run_statex(
     l_struct = 1.0 + math.log2(max(1, n_progs))
     kclasses = SX_KCLASS if has_f else ("LOC", "VOL")
 
-    # Precompute ALL non-overlapping episode bar arrays ONCE on unshifted svars (zero quantiles in null!)
+    # Episode bars are computed once on the real states: the null shifts them and needs no new quantiles
     r_psi = np.where(Ar["ok"], Ar["psi"], 0.0)
     r_inf = np.where(Ar["ok"], Ar["inf"], 0.0)
     r_psv = np.where(Ar["ok"], Ar["psv"], 0.0)

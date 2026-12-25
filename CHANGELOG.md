@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.4.0
+
+Better forecasts at every bar size, and a search that finds more hidden patterns. Hourly, 4-hour and daily bars now work in full.
+
+### New
+- **New forecast for bars of 60 minutes to 4 hours, and for daily bars:** one model with short and long memory for each. It replaces the choice between many models. On 5- and 15-minute bars the model works together with the old one: their forecasts are averaged, and the better past score gets the larger share (25% to 75%). One broken price can no longer spoil the forecast for years.
+- **New questions (`--exact`):** clock times and calendar days crossed with an earlier move, extreme moves and first breaks, and positions in proportion to an earlier move.
+- **Bars of one hour or more:** the new questions are always on. Hourly bars, two years, 60 made-up markets for each hidden pattern: one hour of the day 28 found (before 0), one hour on one weekday 13 (0), reversal 40 (0), move after a large move 19 (0). Daily bars: 146 of 200 (0). False claims: 1 of 1,329 empty hourly worlds, 0 of 3,000 empty daily worlds.
+- **Detection limit:** when nothing is found in a daily market, the report says how large a pattern must be to be found.
+- **Late entry:** the report says how much of the profit is left when the trade starts one bar later, and warns when the first bar is needed.
+
+### Measured
+- Bars of 5 minutes: best volatility forecast in 68 of 72 market-years (v1.3 64); 15 minutes: 67 (v1.3 65).
+- 60 minutes: best return forecast in 72 of 72 (v1.3 67). 240 minutes: 65 of 67 (v1.3 56), proven on 15 of 15 markets (v1.3 7). Hourly US stocks: 424 of 427 (v1.3 386).
+- Daily forecasts: best in 33 of 57 market-years (v1.3 10). The rule of 80% is still missed.
+- Closed exam with 120 hidden patterns: 73 found with `--exact`, v1.3 55. More claims match no pattern: 44 of 262 (v1.3 24 of 136).
+- False claims on 1,000 new noise worlds: 0, also with all new questions (at most 0.37% with 95% confidence). The run before the repair of the cycle search had 6 and 7, an earlier test of 1.3 had 3.
+- The GARCH-t and HAR rivals of the 1.3.0 benchmarks were set up too weakly. They are repaired, and all v1.3 numbers are corrected.
+
+### Fixed
+- **Round price levels** (`STATE-X`): the size of a level was set from the middle price of the whole table, which uses later prices. It now follows the price bar by bar.
+- **`forecast()` in 1.3 used later data for one choice:** on intraday bars it picked its model by the score over the whole table. Now only earlier days count. The benchmark numbers of 1.3 are not affected, because they were made with past-only choices.
+- **Cycle search:** cycles that meet only a few times of day (for example 64 bars of 5 minutes) are no longer searched. The normal daily habit of volatility looked like such a cycle and caused 3 of 6 false claims in 1,000 noise worlds.
+- **Own event days on daily bars** (`caldays` with the new questions) were moved to other dates. They now keep their dates. Hourly and 5-minute tables were right.
+- `forecast()` on a price that never changes says so. Before, it gave rows with a volatility of zero.
+- **Tables with many missing bars** are read with the right bar size. Before, the size was the middle gap, which is too long when many bars are missing.
+- The last day of a table is kept when it is complete. Before, hourly tables and stock tables always lost it.
+
+### Corrected in the benchmark pages
+Before this release all project notes were read again and compared with the public pages. These points were wrong or missing in earlier versions:
+- BTC in the 5-minute test is the spot market, not a perpetual.
+- Two "recurring effects" at the daily currency rollover are mostly a wider spread in bid prices.
+- The generator is behind a plain block bootstrap, and its test stocks had been used before.
+- `--oov` failed its written check on real-crypto controls (3 of 12, allowed 2), and 6 control worlds were not shown.
+- The dating test said 0 of 23 for PELT and BOCPD. Our code for both was wrong, and they ran on another set than the engine. Repaired and on the same worlds: PELT 16 of 72, BOCPD 0 of 72, the engine 37 of 72.
+- Chi-square and LSTM find forced sellers faster than the engine. The table said "n/a".
+- The line "21 of 21 rules hold in both halves" is removed: the engine keeps only such rules, so it was always 100%.
+- Best against the LSTM in 434, not 435, of 435 stock-years.
+
+### Changed behaviour
+- `forecast()` gives other numbers. The old way: `EngineConfig(short_bar_forecast_member="", intraday_forecast_member="", daily_forecast_member="")`.
+- Daily tables use all history by default, not the last 730 days.
+
+### Not changed
+- Forecasts on 5- and 15-minute bars for one day ahead, `--oov`, the panel detector and the generator. Their losses stay: event bars, retail sales, unknown patterns.
+
 ## 1.3.1
 
 Fixes only. The search, forecast, dating and panel methods are the same as in 1.3.0. A table of 220 command line cases (every command, every option, good and bad files) was run on both versions: 1.3.0 ended with a Python traceback in 67 of its 211 cases, 1.3.1 in none. For valid 5-minute, daily, weekly and monthly tables all result numbers are identical.
@@ -31,15 +77,25 @@ Fixes only. The search, forecast, dating and panel methods are the same as in 1.
 - A text column no longer stops the run.
 - Missing days of a coin download in parallel.
 
+## 1.3.0: correction of the benchmarks (23 December 2026)
+
+No engine code changed. The GARCH-t and HAR rivals were set up too weakly, so some 1.3.0 results looked better than they are. The rivals were repaired and scored again:
+
+- GARCH-t lost its last volatility value at the start of each month.
+- GARCH-t, GARCH + events and HAR learned from filled bars at times when the market was closed.
+- HAR used 288 bars as one day at every bar size.
+
+What changed: daily bars `40/65` to **`11/65`**; 240-minute bars `62/67` to **`56/67`**, with the lead proven on 7 of 15 markets, so this size no longer passes; 60-minute bars `70/72` to **`67/72`**; 5-minute volatility `69/72` to **`64/72`**; the mean lead over GARCH-t on US hourly stocks `+1.39` to **`+0.13`**; scheduled releases from a win to **on par** with GARCH + events. The 5-minute and 15-minute return forecasts stay at `72/72`. The full table is in `docs/BENCHMARKS.md`. The 1.3.0 section below is corrected too.
+
 ## 1.3.0
 
 A ground-up rebuild of the forecasting, discovery, dating, panel, and synthetic generation engine with zero global state, zero temporary parquet I/O, full pandas 2.x and 3.x compatibility, and strictly causal return forecasts throughout.
 
 ### Forecasting & Volatility
 - **Strictly causal return forecasts (fixes v1.2 order-flow leak):** v1.2 included contemporaneous same-bar `flow_t` inside the return location regression when a `flow` column was present. v1.3.0 strictly forbids contemporaneous flow in return predictions (lagged flow `<= t-1` only) and beats all rivals across every intraday timeframe cleanly.
-- **Two-component asymmetric Beta-t-GARCH (`B2C` / `B2CL`) + empirical-Bayes shrinkage:** adds a fast/slow asymmetric score-driven volatility model, optional causal Parkinson OHLC range innovation selected by prequential code length, and empirical-Bayes winsorized moment variance (`eb_winsor`). Flips real 5-minute volatility forecasting (QLIKE) from `30/72` in v1.2 to **`69/72`** (`15/15` full markets), cuts hourly US stock mean QLIKE from `12.87` to **`1.85`**, and advances real 5-minute return density to **`72/72`** (`15/15` CI > 0) and fresh synthetic worlds to **Rank 1 in 4/4 regimes**.
+- **Two-component asymmetric Beta-t-GARCH (`B2C` / `B2CL`) + empirical-Bayes shrinkage:** adds a fast/slow asymmetric score-driven volatility model, optional causal Parkinson OHLC range innovation selected by prequential code length, and empirical-Bayes winsorized moment variance (`eb_winsor`). Flips real 5-minute volatility forecasting (QLIKE) from `30/72` in v1.2 to **`64/72`** (`15/15` full markets), cuts hourly US stock mean QLIKE from `12.87` to **`1.85`**, and advances real 5-minute return density to **`72/72`** (`15/15` CI > 0) and fresh synthetic worlds to **Rank 1 in 4/4 regimes**.
 - **Adaptive Conformal Inference for scheduled-release paths:** raises 90% interval coverage after US employment, retail sales, and FOMC releases from `69.4%` to **`88.4%`** while improving CRPS (`11.77 -> 11.69 bp`).
-- **Native daily-bar support & ridge regularization:** avoids expanding daily bars onto a 5-minute grid, eliminates the 240-day warm-up discard, and reaches `40/65` strictly causal daily stream-years (`13/15` markets CI > 0 vs LightGBM).
+- **Native daily-bar support & ridge regularization:** avoids expanding daily bars onto a 5-minute grid, eliminates the 240-day warm-up discard, and reaches `11/65` strictly causal daily stream-years (`13/15` markets CI > 0 vs LightGBM).
 
 ### Mechanism Discovery & False-Claim Control
 - **10× lower false-claim rate on realistic noise (`3.1% -> 0.30%`):** `3 of 1,000` false claims on fresh realistic-background noise worlds (95% CI `0.10–0.88%`) via causal `K=6` Fourier harmonic flow-seasonality detrending in `CLOCK-FLOC`, lagged flow-activity volatility rivals in `STATE-X`, removal of diurnal alias periods from `PERIODIC`, and exact Besag-Clifford fallback when GPD tail estimates become heavy-tailed.

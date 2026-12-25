@@ -13,6 +13,8 @@ import numpy as np
 GLOSSARY = """words in the reports:
   p            chance of a result this strong in scrambled copies of the same data
   unseen       result on the last third of the data, which the search did not use
+  late entry   share of the profit that is left when the trade starts one bar later
+  limit        size of a pattern that the search finds in 80% of cases with this history
   TRADEABLE    profit after costs holds in every test; UNDETERMINED: not proven, not excluded
   bp           0.01%
 
@@ -68,11 +70,10 @@ def small(p) -> str:
 def head(command: str, name: str, meta: dict, search_end=None) -> list[str]:
     from . import __version__
 
-    n = len(meta.get("markets") or [])
     out = [f"mte {__version__} {command} | {name}", ""]
     if meta.get("start"):
         what = " ".join(x for x in (f"{meta.get('n_bars', 0):,}", bar_name(meta.get("bar_minutes")), "bars") if x)
-        out.append(row("data", f"{when(meta['start'])} .. {when(meta.get('end'))}, {what}" + (f", {n} markets" if n > 1 else "")))
+        out.append(row("data", f"{when(meta['start'])} .. {when(meta.get('end'))}, {what}"))
     notes = list(meta.get("notes") or [])
     out += [row("note", x) for x in notes[:8]] + ([row("", f"and {len(notes) - 8} more notes (JSON)")] if len(notes) > 8 else [])
     if search_end:
@@ -80,11 +81,17 @@ def head(command: str, name: str, meta: dict, search_end=None) -> list[str]:
     return out
 
 
+def _split(pattern: str) -> tuple[str, str]:
+    """(rule, late entry) from a verdict sentence."""
+    a, _, b = pattern.partition(". WARNING: entered one bar later, ")
+    return a, (f"late entry {b.split('%')[0]}%, needs the first bar" if b else "")
+
+
 def distinct(rows: list[dict]) -> list[tuple[int, dict, int]]:
     """(place of the strongest, row, number of variants) for each different rule text."""
     seen: dict[str, list[int]] = {}
     for i, x in enumerate(rows):
-        seen.setdefault(x["pattern"], []).append(i)
+        seen.setdefault(_split(x["pattern"])[0], []).append(i)
     best = [(max(same, key=lambda j: rows[j]["gain_bits_unseen"] or 0.0), len(same)) for same in seen.values()]
     return [(i, rows[i], n) for i, n in best]
 
@@ -110,6 +117,8 @@ def date_text(d: dict) -> str:
 
 
 def unseen(x: dict) -> str:
+    if x["bp_unseen"] is not None:
+        return f"unseen {x['bp_unseen']:+.1f} bp per trade before costs, {x['trades_unseen']:,} trades"
     return f"unseen +{x['gain_bits_unseen']:.1f} bits" if x["gain_bits_unseen"] is not None else ""
 
 
@@ -121,16 +130,18 @@ def patterns(res: dict, trade: list | None = None, cost_bp=None, holdout: dict |
     rules = distinct(v)
     out = ["", f"PATTERNS   {len(rules) or 'none'} confirmed"]
     for k, (i, x, n) in enumerate(rules, 1):
+        rule, late = _split(x["pattern"])
         facts = [f"p {small(x['p_null'])}" if x["p_null"] is not None else (f"p {x['p_null_text']}" if x["p_null_text"] else ""), unseen(x),
-                 f"{n} variants" if n > 1 else ""]
-        out += [f"  {k}  {x['pattern']}", "     " + " | ".join(f for f in facts if f)]
+                 late, f"{n} variants" if n > 1 else ""]
+        out += [f"  {k}  {rule}", "     " + " | ".join(f for f in facts if f)]
         if dates is not None and i < len(dates) and isinstance(dates[i], dict):
             out.append("     " + date_text(dates[i]))
         if trade is not None and i < len(trade) and trade_text(trade[i], cost_bp):
             out.append("     " + trade_text(trade[i], cost_bp))
     if not v:
-        if float((res.get("world_meta") or {}).get("bar_minutes") or 0) >= 60:
-            out.append(row("  limit", "on bars of 1 hour or more this search misses most patterns; use 5- or 15-minute bars"))
+        z = res.get("smallest_visible")
+        if z:
+            out.append(row("  limit", f"weekday effect {z['one_weekday_bp']:.0f} bp, every-second-day rule {z['every_second_day_bp']:.0f} bp (daily sd {z['normal_day_bp']:.0f} bp)"))
         out += [f"  {d.get('program_desc')}: {date_text(d)}" for d in dates or [] if isinstance(d, dict) and d.get("declared")]
     if trade is not None:
         if holdout is not None:

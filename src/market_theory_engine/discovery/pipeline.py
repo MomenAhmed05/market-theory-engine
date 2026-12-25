@@ -12,6 +12,8 @@ from ..stream import MarketStream
 from . import families, fitting, nulls, oov
 from .program import episode_bars
 
+EXACT_FROM = 12          # bar size in 5-minute steps (one hour) from which one market always gets the exact search
+
 
 def slice_stream(s: MarketStream, end_ts: pd.Timestamp | None = None, start_ts: pd.Timestamp | None = None) -> MarketStream:
     """Slice a MarketStream strictly in-memory by UTC timestamp (zero temp parquet I/O)."""
@@ -154,7 +156,7 @@ def run_world(s: MarketStream, cfg: EngineConfig, best_override: dict[str, str] 
         fam_res["CLOCK-FLOC"] = cf["CLOCK-LOC"]
         fsec["CLOCK-FLOC"] = round(time.perf_counter() - t1, 2)
 
-    # Remove accepted CLOCK actors (including CLOCK-FLOC from fc!) before PERIODIC / DATED / STATE-X / CLOCK-RET
+    # Remove accepted CLOCK actors (including CLOCK-FLOC from fc) before PERIODIC / DATED / STATE-X / CLOCK-RET
     zc, fc = zr.copy(), zf.copy()
     if any(f in fams for f in ("PERIODIC", "DATED", "STATE-X", "CLOCK-RET")):
         clocks_all = families.clock_menu(s, cfg.cond_set)
@@ -407,6 +409,29 @@ def s2_search_confirm(s: MarketStream, cfg: EngineConfig) -> tuple[dict, dict, d
             "accepted_list": [{k: v for k, v in ox.items() if k != "bars"} for ox in oov_res.get("accepted_list", [])],
         }
 
+    # Exact whole-day-flip families. Opt-in below one hour. Always from one hour on: there the older check found none of
+    # 180 planted patterns, because a pattern moved by whole weeks lands on itself and few bars are left per day.
+    P1 = None
+    if cfg.exact or s.bar_steps >= EXACT_FROM:
+        from . import exact
+
+        if s.bar_steps >= EXACT_FROM:
+            # A forecast model that learns a strong reversal takes it out of what is left, and the search then says
+            # "nothing found". So this search looks at returns with only their level and volatility taken off.
+            from .exact_run import level_panel
+
+            P1 = level_panel(s, cfg, level_only=True)
+        else:
+            P1 = exact.build_panel({"market": s}, {"market": grids_full})
+        jo = exact.ExactScanner(P1, cfg, split=int(np.ceil(cut_idx * P1.nd / ts.size)))
+        jr = jo.run()
+        for fam in cfg.exact_families:
+            res["families"][fam] = {"accepted": [x for x in jr["accepted"] if x["family"] == fam]}
+        for c in jr["info"]["candidates"]:
+            clog.append({"family": c["family"], "G_confirm": float(max(0.0, c["t_confirm"]) ** 2 / (2 * exact.LN2)),
+                         "p_confirm": float(c["p_confirm"]), "kept": bool(c["kept"])})
+        kept.extend(jr["accepted"])
+
     # Dedupe >50% episode overlap in descending score order
     order = sorted(range(len(kept)), key=lambda j: -float(kept[j].get("G") or kept[j].get("S") or kept[j].get("I") or 0.0))
     final_acc, eps, dedupe = [], [], []
@@ -414,6 +439,8 @@ def s2_search_confirm(s: MarketStream, cfg: EngineConfig) -> tuple[dict, dict, d
         x = kept[j]
         if x["family"] == "STATE-X":
             E = families.statex_program_episodes(s, grids_full, x["program"], cfg)[0]
+        elif x["family"].startswith("EXACT-"):
+            E = exact.episode_bars_exact(P1, cfg, x, s)
         else:
             E = episode_bars(s, x, cond_set=cfg.cond_set)
         ov = max((float(np.isin(E, e).mean()) for e in eps if E.size and e.size), default=0.0)

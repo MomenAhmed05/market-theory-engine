@@ -302,7 +302,7 @@ def multi_step_har(
     d2_all = (e_ext - mu) ** 2
     max_h = max(int(h) for h in vh)
     for t in te:
-        pos = int(t - w0) + 1  # index of p+1 in e_ext (strictly uses d2_all[:pos] = F_p!)
+        pos = int(t - w0) + 1  # index of p+1 in e_ext (uses only d2_all[:pos] = F_p)
         buf_len = min(22, pos)
         buf = np.empty(22 + max_h, dtype=np.float64)
         start_b = 22 - buf_len

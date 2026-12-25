@@ -1,4 +1,4 @@
-"""Segment-selective acceptance (fixes P2 0/24 KILL) + upgraded break dater.
+"""Segment-selective acceptance and the start/stop dater.
 
 Features:
   - Pandas 2/3 safe UTC epoch day indexing (via stream.to_epoch_sec).

@@ -174,11 +174,9 @@ def test_strict_forecast_causality_same_bar_flow():
     t0_ts = ts[t0_idx]
 
     # Even if a caller passes causal_return_forecast=False, api.forecast() MUST stay causal!
-    # Pin a single member (use_ohlc_range_mdl=False) so full-span MDL selection cannot flip
-    # between B2C@UTC and B2C+PK@UTC when future OHLC bars are massively mutated.
     cfg = EngineConfig(
         bstar_members=("B2C",), bstar_zones=("UTC",), var_mode="eb_winsor",
-        use_ohlc_range_mdl=False, causal_return_forecast=False,
+        causal_return_forecast=False,
     )
     fc1 = api.forecast(df1, days=120, horizons=(12, 288), config=cfg)
 
@@ -211,22 +209,6 @@ def test_strict_forecast_causality_same_bar_flow():
     # ALL columns (including F_{t0} multi-step var_12_bp2, var_288_bp2) must be invariant to bars > t0
     for col in ("mu_bp", "sigma_bp", "dof", "var_bp2", "var_12_bp2", "var_288_bp2"):
         assert float(rt[col].iloc[0]) == float(r1[col].iloc[0]), f"future leak in {col}"
-
-    # Also verify B2C+PK@UTC (causal Parkinson range member) is bit-exact causal at t0
-    from market_theory_engine.baseline import ladder
-    from market_theory_engine.stream import build_stream
-
-    s1 = build_stream(df1, days=120)
-    sf = build_stream(df_flow, days=120)
-    st = build_stream(df_fut, days=120)
-    m1, F1 = ladder.fit_member(s1, "r", "B2C+PK@UTC", cfg, H=(12,), causal_return=True)
-    mf, Ff = ladder.fit_member(sf, "r", "B2C+PK@UTC", cfg, H=(12,), causal_return=True)
-    mt, Ft = ladder.fit_member(st, "r", "B2C+PK@UTC", cfg, H=(12,), causal_return=True)
-    pos = int(np.flatnonzero(s1.ts == t0_ts)[0])
-    for key in ("mu", "sig", "nu", "vh12"):
-        g1 = float(ladder.to_grid(m1, F1, key)[pos])
-        assert float(ladder.to_grid(mf, Ff, key)[pos]) == g1, f"B2C+PK same-bar flow leak in {key}"
-        assert float(ladder.to_grid(mt, Ft, key)[pos]) == g1, f"B2C+PK future leak in {key}"
 
 
 def test_mtegen_v3_ohlc_and_pandas_units():
@@ -320,3 +302,146 @@ def test_daily_parsimonious_models_grad_and_causality():
         assert m.sum() > 100
         for col in ("mu_bp", "sigma_bp", "dof", "var_bp2", "var_1_bp2", "var_5_bp2"):
             assert np.array_equal(fc1.loc[m, col].to_numpy(), fc2.loc[m, col].to_numpy()), f"{mem} leak in {col}"
+
+
+def test_daily_forecast_is_past_only_and_learns_from_all_history():
+    import pandas as pd
+
+    from market_theory_engine import api
+
+    g = np.random.default_rng(6)
+    T = 1800
+    v = np.exp(np.cumsum(g.standard_normal(T)) * 0.03)
+    r = 0.01 * v * g.standard_t(5, T)
+    ts = pd.bdate_range("2005-01-03", periods=T, tz="UTC")
+    make = lambda x: pd.DataFrame({"ts": ts, "close": 100 * np.cumprod(1 + np.clip(x, -0.5, 1.0))})
+    a = api.forecast(make(r))
+    r2 = r.copy()
+    r2[1700:] = -3 * r2[1700:]
+    b = api.forecast(make(r2))
+    before = a["ts"] <= ts[1700]                       # the forecast for bar 1700 is made before that bar
+    cols = ["mu_bp", "sigma_bp", "dof"]
+    np.testing.assert_allclose(a.loc[before, cols], b.loc[before, cols], rtol=1e-9)
+    assert not np.allclose(a.loc[~before, "sigma_bp"], b.loc[~before, "sigma_bp"])
+    assert a["ts"].min() >= ts[-1] - pd.Timedelta(days=731)      # the user still gets the window of the default
+    short = api.forecast(make(r).iloc[-520:])
+    m = a.merge(short, on="ts")
+    assert len(m) > 300 and not np.allclose(m["sigma_bp_x"], m["sigma_bp_y"])      # older history changes what was learned
+
+
+def test_intraday_forecast_is_past_only_and_leaves_other_bar_sizes_alone():
+    import pandas as pd
+
+    from market_theory_engine import api
+    from market_theory_engine.config import EngineConfig
+
+    g = np.random.default_rng(7)
+    T = 24 * 420
+    hour = np.arange(T) % 24
+    v = np.exp(np.cumsum(g.standard_normal(T)) * 0.01) * (1.0 + 0.8 * np.sin(2 * np.pi * hour / 24))
+    r = 0.002 * v * g.standard_t(5, T)
+    volume = 1000.0 * v * np.exp(0.3 * g.standard_normal(T))
+    ts = pd.date_range("2021-01-01", periods=T, freq="1h", tz="UTC")
+
+    def make(x, vol=volume):
+        d = pd.DataFrame({"ts": ts, "close": 100 * np.cumprod(1 + np.clip(x, -0.3, 0.3))})
+        if vol is not None:
+            d["volume"] = vol
+        return d
+
+    a, meta = api.forecast(make(r), horizons=(24,), return_meta=True)
+    assert meta["B_star"]["r_next"] == "B1IX@NY" and meta["B_star"]["r"] != "B1IX@NY"
+    cut = T - 2000
+    r2, vol2 = r.copy(), volume.copy()
+    r2[cut:] *= -3.0
+    vol2[cut:] *= 7.0
+    b = api.forecast(make(r2, vol2), horizons=(24,))
+    before = a["ts"] <= ts[cut]                        # the forecast for bar `cut` is made before that bar
+    cols = ["mu_bp", "sigma_bp", "dof", "var_bp2", "var_24_bp2"]
+    assert before.sum() > 3000 and np.isfinite(a[cols].to_numpy()).all()
+    np.testing.assert_allclose(a.loc[before, cols[:4]], b.loc[before, cols[:4]], rtol=1e-9)
+    assert not np.allclose(a.loc[~before, "sigma_bp"], b.loc[~before, "sigma_bp"])
+
+    plain = api.forecast(make(r, None))                # no volume column: the model has two inputs less
+    assert len(plain) == len(a) and np.isfinite(plain["sigma_bp"]).all()
+    _, meta = api.forecast(make(r), config=EngineConfig(intraday_forecast_member=""), return_meta=True)
+    assert meta["B_star"]["r"] != "B1IX@NY"            # the old choice between members stays available
+    quarter = make(r).assign(ts=pd.date_range("2021-01-01", periods=T, freq="15min", tz="UTC"))
+    _, meta = api.forecast(quarter, return_meta=True)
+    assert meta["B_star"]["r"] != "B1IX@NY"            # 5- and 15-minute bars are not touched
+
+
+def test_one_broken_price_does_not_spoil_the_forecast_for_years():
+    import pandas as pd
+
+    from market_theory_engine import api
+
+    for freq, bars, far in (("1h", 24 * 420, 24), ("1D", 2000, 5)):
+        g = np.random.default_rng(11)
+        r = 0.004 * g.standard_t(5, bars)
+        ts = pd.date_range("2015-01-01", periods=bars, freq=freq, tz="UTC")
+        p = 100 * np.exp(np.cumsum(r))
+        k = bars // 2
+        for wrong, name, most in ((18.0, "sigma_bp", 1.3), (3.0, f"var_{far}_bp2", 1.3)):
+            bad = p.copy()
+            bad[k] = p[k] / wrong                 # one false price, then the true price again
+            a, b = (api.forecast(pd.DataFrame({"ts": ts, "close": q}), days=None, horizons=(far,)) for q in (p, bad))
+            b = b.set_index("ts").reindex(a["ts"]).reset_index()      # a price 3 or more times off is left out of the table
+            late = a["ts"] > ts[k + bars // 8]
+            ratio = np.sqrt(b.loc[late, name].to_numpy() / a.loc[late, name].to_numpy())
+            assert late.sum() > 500 and np.median(ratio) < most, (freq, wrong, float(np.median(ratio)))
+
+
+def test_model_weights_use_earlier_days_only():
+    from market_theory_engine.baseline.ladder import _average, _past_weights
+
+    day = np.repeat(np.arange(3), 2)
+    ll = np.array([[0, 0, 0, 0, 0, 0.0], [5, 5, -300, -300, 99, 99]])
+    w = _past_weights(ll, day)
+    assert np.allclose(w[:, :2], 0.5) and np.allclose(w[:, 2], [1 / 3, 2 / 3]) and w[1, 4] < 1e-12
+    assert np.allclose(_average([np.full(6, 1.0), np.full(6, 4.0)], np.full((2, 6), 0.5), "geometric"), 2.0)
+
+
+def test_the_past_score_sets_the_share():
+    from market_theory_engine.baseline.intraday import mix, share
+
+    day = np.repeat(np.arange(5), 3)
+    new = np.array([1, 1, 1, -9, -9, -9, 0, np.nan, 0, 500, 500, 500, 0, 0, 0.0])
+    w = share(new, np.zeros(15), day)
+    assert w[:3].tolist() == [0.5] * 3 and 0.5 < w[3] < 0.55 and 0.25 < w[6] < 0.5 and w[9] == w[6]   # earlier days only
+    assert w[12] == 0.75 and share(-new, np.zeros(15), day)[12] == 0.25                                 # never all of one model
+    assert np.allclose(mix([1.0, np.nan, 4.0], [4.0, 3.0, np.nan], np.full(3, 0.5), "geometric"), [2.0, 3.0, 4.0])
+
+
+def test_short_bars_mix_two_models_for_the_next_hour_only():
+    """15-minute bars: next bar and one hour mix two models, one day ahead stays as before; nothing looks ahead."""
+    from market_theory_engine import api
+    from market_theory_engine.config import EngineConfig
+
+    g = np.random.default_rng(11)
+    T = 96 * 130
+    slot = np.arange(T) % 96
+    v = np.exp(np.cumsum(g.standard_normal(T)) * 0.01) * (1.0 + 0.8 * np.sin(2 * np.pi * slot / 96))
+    r = 0.001 * v * g.standard_t(5, T)
+    ts = pd.date_range("2021-01-01", periods=T, freq="15min", tz="UTC")
+
+    def make(x):
+        return pd.DataFrame({"ts": ts, "close": 100 * np.cumprod(1 + np.clip(x, -0.3, 0.3))})
+
+    old_way = EngineConfig(short_bar_forecast_member="")
+    new, m_new = api.forecast(make(r), horizons=(4, 96), return_meta=True)
+    old, m_old = api.forecast(make(r), horizons=(4, 96), config=old_way, return_meta=True)
+    assert m_new["B_star"]["r_next"] == "B1IX@NY" and "r_next" not in m_old["B_star"] and m_new["B_star"]["r"] == m_old["B_star"]["r"]
+    both = new.merge(old, on="ts", suffixes=("", "_old"))
+    assert len(both) > 0.7 * T
+    np.testing.assert_allclose(both["var_96_bp2"], both["var_96_bp2_old"], rtol=1e-12)
+    assert np.isclose(both["sigma_bp"], both["sigma_bp_old"], rtol=1e-6).mean() < 0.01     # both models have a share from the first day on
+
+    cut = T - 1500
+    r2 = r.copy()
+    r2[cut:] *= -3.0
+    b = api.forecast(make(r2), horizons=(4, 96))
+    before = new["ts"] <= ts[cut]
+    cols = ["mu_bp", "sigma_bp", "dof", "var_bp2"]
+    np.testing.assert_allclose(new.loc[before, cols], b.loc[before, cols], rtol=1e-9)
+    assert not np.allclose(new.loc[~before, "sigma_bp"], b.loc[~before, "sigma_bp"])

@@ -1,12 +1,12 @@
 # Architecture
 
-Market Theory Engine 1.3.0 is organized as a modular, zero-global-state, in-memory Python package (`src/market_theory_engine/`). Every forecasting and discovery step is strictly **prequential**: any parameter applied to month `b` is fitted on months `< b` only, and return forecasts never use contemporaneous order flow from the same bar.
+Market Theory Engine 1.4 is organized as a modular, zero-global-state, in-memory Python package (`src/market_theory_engine/`). Every forecasting and discovery step is strictly **prequential**: any parameter applied to month `b` is fitted on months `< b` only, and return forecasts never use contemporaneous order flow from the same bar.
 
 ## Package layout
 
 ```text
 src/market_theory_engine/
-  api.py                 Public API: prepare, forecast, scan, date, scan_panel, describe
+  api.py                 Public API: prepare, forecast, scan, date, scan_panel, tradeable, describe
   config.py              Immutable frozen EngineConfig dataclass (zero module-level mutable state)
   stream.py              In-memory MarketStream builder (pandas 2/3 UTC epoch-second safe)
   tradeable.py           Fresh-holdout cost-adjusted edge evaluator
@@ -18,17 +18,22 @@ src/market_theory_engine/
   baseline/
     garch_fast.py        Numba-compiled analytical-gradient L-BFGS-B MLE for Student-t GARCH, TGAS, HAR, B2C_ASYM
     ladder.py            Prequential MDL model-selection ladder + empirical-Bayes winsorized moment variance
+    hx.py                Daily forecast: one model with short and long memory, refitted monthly
+    intraday.py          The same model for bars of 5 minutes to 4 hours: time of day and volume; shares by past score
     seasonal.py          Empirical-Bayes shrunk intraday x day-type seasonality (UTC / NY / LON DST-aware)
     student_t.py         Student-t log-density, score, and tail utilities
     generator.py         Calibrated synthetic market generator (MTEGenV3)
   discovery/
     pipeline.py          In-memory two-stage search/confirm pipeline + harmonic flow detrending + deduplication
-    families.py          CLOCK-LOC/VOL/FLOC, CLOCK-SIGNED, CLOCK-RET, PERIODIC, DATED (LOC+VOL), STATE-X
+    families.py          CLOCK-LOC/VOL/FLOC, CLOCK-RET, PERIODIC, DATED (LOC+VOL), STATE-X
     fitting.py           Joint prequential MAP fitter (location + log-scale, directional sign enforcement)
     nulls.py             Sequential Besag-Clifford null calibration, holiday-safe non-day shifts, GPD tail fallback
     program.py           Canonical Program dataclass and episode-bar extraction
     dating.py            Segment-selective clock scanner + autocorrelation-safe block-permutation CUSUM break dater
     oov.py               Self-calibrating 4-head LightGBM out-of-vocabulary family (zero external pool)
+    exact.py             Exact search: one evidence number per day, exact test that flips whole days
+    exact_more.py        Clock times and calendar days crossed with an earlier move, positions in proportion to a move
+    exact_run.py         Entry points of the exact search behind scan, date and tradeable
   panel/
     unwind.py            Bayesian multi-day forced-unwind detector + vectorized LOO-direction reversion classifier
   data/
@@ -37,7 +42,7 @@ src/market_theory_engine/
 
 ## 1. Canonical in-memory stream (`stream.py`)
 
-Input tables (`DataFrame`, `.parquet`, or `.csv`) are standardized into an immutable-style `MarketStream` entirely in memory — no temporary parquet round-trips. All timestamp arithmetic uses explicit int64 UTC epoch seconds, ensuring identical behavior on both pandas 2.x (nanosecond default) and pandas 3.x (microsecond default).
+Input tables (`DataFrame`, `.parquet`, or `.csv`) are standardized into an immutable-style `MarketStream` entirely in memory, no temporary parquet round-trips. All timestamp arithmetic uses explicit int64 UTC epoch seconds, ensuring identical behavior on both pandas 2.x (nanosecond default) and pandas 3.x (microsecond default).
 
 - **Intraday bars (`5m`, `15m`, `60m`, `240m`):** placed on a 5-minute UTC grid of complete days (`288` slots/day) with local time-of-day indices precomputed for `UTC`, `America/New_York`, and `Europe/London` (including daylight saving transitions). Returns are coded only when the previous bar is exactly one native step earlier; missing bars drop out without imputation.
 - **Daily or coarser bars (`>= 1d`):** kept natively on their bar index without expanding onto a 5-minute grid, using an adaptive minimum warm-up (`60` bars).
@@ -56,7 +61,17 @@ For returns (`r`) and (when present) signed order flow (`f`), a ladder of past-o
 
 All models use analytical forward sensitivities compiled in Numba for fast, deterministic L-BFGS-B optimization, with shared Huber/seasonal caches across candidate members.
 
-**Variance forecasting (`moment_variance`):** rather than relying solely on the raw Student-t variance `sigma^2 * nu/(nu-2)` (which can blow up as `nu -> 2`), v1.3.0 scales `sigma^2` by a strictly causal 30-day rolling empirical-Bayes factor of winsorized squared standardized residuals shrunk toward the theoretical Student-t ratio (`eb_winsor`), then propagates exact closed-form multi-step variance ratios `var_h_bp2`.
+**Variance forecasting (`moment_variance`):** rather than relying solely on the raw Student-t variance `sigma^2 * nu/(nu-2)` (which can blow up as `nu -> 2`), the engine scales `sigma^2` by a strictly causal 30-day rolling empirical-Bayes factor of winsorized squared standardized residuals shrunk toward the theoretical Student-t ratio (`eb_winsor`), then propagates exact closed-form multi-step variance ratios `var_h_bp2`.
+
+**One model with short and long memory (new in 1.4, `hx.py`, `intraday.py`).** The width of the next bar is a sum, with weights of zero or more, of: the average size of all past moves; running averages over short and long times; the size of past falls; and on intraday bars the usual size at this time of day and the traded volume against its norm. A Student-t tail is fitted together with the weights, again each month, on earlier bars only.
+
+| Bars | Next bar | Many bars ahead |
+|------|----------|-----------------|
+| 5 and 15 minutes | average of the ladder member and the new model; the better past score gets the larger share (25% to 75%) | up to one hour: the same average; longer: the ladder member |
+| 60 minutes to 4 hours | average of the new model and the 1.3 model, shares by past score | the same average |
+| 1 day | new model | new model |
+
+`EngineConfig(short_bar_forecast_member="", intraday_forecast_member="", daily_forecast_member="")` gives the 1.3 forecasts.
 
 ## 3. Program grammar & discovery (`discovery/`)
 
@@ -67,7 +82,7 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 | `CLOCK-LOC` | Fixed clock slot (UTC, NY, or LON; all days or weekday/calendar masks) | Return location (`PRICE+`, `PRICE-`, `REVERSAL`) | 1–6 bars |
 | `CLOCK-FLOC` | Same clocks on `K=6` Fourier-detrended flow residuals | Order-flow location | 1–6 bars |
 | `CLOCK-RET` | Clock slot + sign of trailing return | Return or flow continuation/reversal | inside/after slot |
-| `PERIODIC` | Cycle period `1h–48h` (excluding exact day divisors & diurnal aliases) | Return, volatility, or flow | 1–24 bars |
+| `PERIODIC` | Cycle period `1h–48h` (without cycles that meet 12 times of day or fewer) | Return, volatility, or flow | 1–6 bars |
 | `STATE-X` | Trailing return, 1-day high/low break, flow EMA, round price level, vol regime, MA gap, lagged shocks (with HAC screening + flow/vol/constant rivals) | Return, signed reversal, flow, or volatility | 3–72 bars |
 | `DATED` | `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` column | Return location **or volatility (`VOL`)** | 6–48 bars |
 | `OOV` *(opt-in)* | Self-calibrating 4-head LightGBM (`loc`, `loc6`, `abs`, `flow`) distilled into top-K multi-block threshold rules (depth 1–2, optional sign feature) | Return, volatility, or flow | 1–24 bars |
@@ -76,7 +91,9 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 
 - **Search (first 2/3 of window):** each family runs its full search on shifted/rotated null copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for episode confirmation). Sequential Besag-Clifford early stopping controls family-wise error at `alpha / n_families` (`0.01` total), with an exact full-draw fallback if a GPD tail fit becomes overly heavy-tailed (`shape > 0.30`).
 - **Confirmation (unseen last 1/3):** every candidate accepted in the search third is refitted on the unseen last third and must achieve: (1) positive confirmation gain, (2) confirmation null `p <= alpha / n_candidates`, and (3) positive gain in **both halves** of the confirmation third. Overlapping accepted programs (`> 50%` episode overlap) are deduplicated in descending gain order.
-- **Self-calibrating OOV (`--oov`):** fits its 4 LightGBM heads on residualized features (excluding own-volatility leakage for `abs`) over the first 2/3, distills multi-block threshold rules (`>= 2` blocks), evaluates them on the unseen last 1/3 with a 249-draw circular shift null (`alpha = 0.05/4`) and an episode-backed two-half gate check — requiring zero external reference pool and zero abstention.
+- **Self-calibrating OOV (`--oov`):** fits its 4 LightGBM heads on residualized features (excluding own-volatility leakage for `abs`) over the first 2/3, distills multi-block threshold rules (`>= 2` blocks), evaluates them on the unseen last 1/3 with a 249-draw circular shift null (`alpha = 0.05/4`) and an episode-backed two-half gate check, requiring zero external reference pool and zero abstention.
+
+**Exact search (new in 1.4; `exact=True` on 5- to 30-minute bars, always on from bars of one hour).** It asks more questions: clock times and calendar days crossed with an earlier move, extreme moves, and positions in proportion to an earlier move. One rule gets one evidence number for each day. The test turns the sign of whole days at random, so trades of the same day do not count twice. The first two thirds of the days propose rules, and the last third confirms them. The budget for false claims (0.001) covers all candidates of all questions together.
 
 ## 4. Break dating (`discovery/dating.py`)
 
@@ -92,3 +109,7 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 ## 6. Synthetic market generator (`baseline/generator.py`)
 
 `MTEGenV3` fits `B2C_ASYM` volatility dynamics with empirical-Bayes shrunk intraday seasonality and Student-t innovations, then simulates stationary realistic return paths preserving volatility clustering, heavy tails, leverage asymmetry, and intraday seasonality.
+
+## 7. Test after costs (`tradeable.py`)
+
+`tradeable()` takes the rules of a scan and trades them on days after the end of that scan. Entry follows the signal, your round-trip cost is taken off each trade, and whole days are drawn again for the 95% interval. TRADEABLE needs an interval above zero; exact rules must also still earn when the entry is one bar later. Without new days the answer is NOT ASSESSED. The engine tests single patterns. It does not build a portfolio.

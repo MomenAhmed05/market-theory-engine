@@ -2,7 +2,7 @@
 
 Prequential rule: block b coefficients are fitted strictly on blocks 0 .. b-1 (block -1 = pre-sample).
 At each block start, columns are RMS-scaled over nonzero past entries and given independent N(0, 1/prec)
-priors (with optional cold-start pseudo-observation precision ``prior_n0`` passed explicitly — zero
+priors (with optional cold-start pseudo-observation precision ``prior_n0`` passed explicitly, zero
 module globals).
 """
 from __future__ import annotations
