@@ -20,6 +20,7 @@ More weak forced sellers are found, faults in the check after costs are repaired
 - **Card 12, forced seller:** the row of the engine now shows what a user gets with all defaults: 9 false calls in 100 ordinary price changes and power 0.73 (1.4.1 in the same way: 8 and 0.72; the page said 8% and 0.74, with a threshold set on empty panels).
 - **Card 13, dates:** the engine ran with `segment_selective=True`, which is not the default. PELT and BOCPD with richer input are not better (14 and at most 4 of 72).
 - **Kronos, volatility of the next 7 hours:** the old numbers were one hour off. Right: median QLIKE 0.349 for the engine, 0.350 for Kronos, 0.292 for Kronos after extra training. The conclusion is the same.
+- **Card 7, noise worlds:** the page did not say that each of the 1,000 worlds has 180 days, not two years.
 - **Exact search:** the pages of 1.4.0 and 1.4.1 named "positions in proportion to an earlier move". This version does not have that question.
 
 ### Checked again

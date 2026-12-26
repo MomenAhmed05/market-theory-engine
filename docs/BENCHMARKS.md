@@ -183,7 +183,7 @@ Pooled lead across all 128 worlds (95% CI): `+0.0115 [+0.0098, +0.0133]` vs Ligh
 
 ## 6. False claims on 1,000 realistic-background noise worlds (card 07)
 
-1,000 fresh synthetic worlds with **no planted mechanism**, but a realistic background: volatility clustering, an intraday volatility profile, and in ~40% of worlds a smooth intraday order-flow pattern.
+1,000 fresh synthetic worlds with **no planted mechanism**, but a realistic background: volatility clustering, an intraday volatility profile, and in ~40% of worlds a smooth intraday order-flow pattern. Each world has 180 days of 5-minute bars (51,840 bars). Longer noise worlds were tested less: 40 empty worlds of two years in the closed exam, with no false claim.
 
 | Mode | Worlds | False | Share |
 |---|---:|---:|---:|

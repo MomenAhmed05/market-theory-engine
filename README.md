@@ -51,7 +51,7 @@ Benchmark results are run by the author on pre-specified rules; [check the engin
 | 14 | Daily forecasts on 139 markets | ahead of v1.3 on **118 of 124** markets, ahead of EWMA-t, GARCH-t and GJR-t | LightGBM level, and ahead on government bonds | **mixed** |
 | 5 | Return path after scheduled releases (284 events) | CRPS 11.69 bp, 90% interval covers **88.4%** | GARCH + events 11.61 bp (77.8%), and with the same interval recipe 11.73 bp (89.8%); LightGBM 13.01 (84.2%) | **on par** (test recipe, not part of `forecast()`) |
 | 6 | Fresh synthetic worlds (128 worlds, 4 regimes) | first in **4 / 4** regimes | LightGBM, GARCH-t | **win** |
-| 7 | False claims on noise | default **0 / 1,000**; all new questions **0 / 1,000** (at most 0.37% with 95% confidence) | LightGBM 383 / 500; Event Study and LASSO 100% | **win** |
+| 7 | False claims on noise | default **0 / 1,000**; all new questions **0 / 1,000** (at most 0.37% with 95% confidence; worlds of 180 days) | LightGBM 383 / 500; Event Study and LASSO 100% | **win** |
 | 8 | Hidden patterns in one market (closed exam, 120 patterns) | **73 / 120**; 44 of 262 claims match nothing | v1.3 55 / 120 (24 of 136); practice worlds: v1.4 27 / 66, v1.3 18, LASSO 7, Event Study 6 | **win** |
 | 9 | Synthetic market generator | composite rank **2.42**, first of 6 models; a plain block bootstrap is better (2.10 against 3.13 in a table of 7) | GARCH-t 2.83, GJR 2.99, EGARCH 3.52, RTS-GAN 4.33, TimeGAN 4.91 | **mixed** (same as v1.3; not a fresh test) |
 | 10 | Patterns outside the vocabulary (opt-in `--oov`) | **51 / 116**, 0 of 51 wrong, 3.0% on noise | LightGBM 70 / 117, but 77% on noise | **mixed** (same as v1.3) |
