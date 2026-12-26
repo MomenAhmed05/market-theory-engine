@@ -126,5 +126,4 @@ class EngineConfig:
     exact_bstar: tuple[str, str] = ("B2C@UTC", "B1MT@UTC")   # fixed baseline ("ladder" = full ladder)
 
     # Execution
-    n_jobs: int = 1
     extra: dict = field(default_factory=dict)

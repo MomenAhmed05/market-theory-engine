@@ -7,9 +7,9 @@ Two faults in live forecasts are repaired, and the program is faster. There is n
 ### Fixed
 - **`forecast(..., horizons=...)`: wrong variance in the last rows of a file.** The engine did not know the usual size of moves in the hours after the end of the table. Example USDCHF, 15-minute bars, last row: 1.79 times the right value for the next hour, 0.94 for 6 hours and 0.36 for 24 hours. If you used the last rows for live work, run them again. Earlier rows were right.
 - **`forecast()` left out the bars of an unfinished last day** and did not say so. It now goes up to the last bar of the file. `scan()` still uses complete days only.
-- **`--oov`, first rows of a file:** two inputs were filled with later values.
+- **`--oov`, first rows of a file:** three inputs were filled with later values: the open interest and two measures of the usual size of moves. Now only past values are used.
 - **`--oov`, after the scan:** `date()` failed on a finding of this search.
-- **`--oov`, help text:** it now says that the default questions run too.
+- **`--oov`, help text:** it said that this option searches your own columns. That was wrong: it lets a learned model propose new kinds of rules. For your own `x_` columns use `--exact`, which is always on from 1-hour bars.
 - **One clock search** used random numbers that changed with every start of the program. The same file now always gives the same result.
 
 ### Better

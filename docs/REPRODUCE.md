@@ -1,6 +1,6 @@
 # Check MTE yourself
 
-These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine` 1.4.2 end-to-end.
+These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine` 1.4.3 end-to-end.
 
 ## 1. Install and forecast (under 1 minute)
 

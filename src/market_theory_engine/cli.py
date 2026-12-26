@@ -137,7 +137,7 @@ def _parser() -> argparse.ArgumentParser:
     ps.add_argument("--pairs", action="store_true", help="also test an extreme state together with a second state")
     ps.add_argument("--days", type=int, default=api.DEFAULT_DAYS)
     ps.add_argument("-o", "--out", default=None)
-    ps.add_argument("--oov", action="store_true", help="also let a learned model propose new kinds of rules (slow); your own x_ columns are always searched")
+    ps.add_argument("--oov", action="store_true", help="also let a learned model propose new kinds of rules (slow); for rules on your own x_ columns use --exact")
     ps.add_argument("--families", default=None, help="comma-separated rule families, for tests")
 
     pf = sub.add_parser("forecast", help="forecast the range of each next bar")

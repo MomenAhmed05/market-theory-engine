@@ -250,7 +250,7 @@ flowchart TD
     P["Cross-sectional return panel (days x hours x assets)"] --> Q["scan_panel(): Bayesian multi-day unwind vs shock + LOO-direction reversion filter"]
 ```
 
-1. **In-memory time grid.** Intraday bars (`5m`, `15m`, `60m`, `240m`) sit on an in-memory UTC grid of complete days with daylight-saving-aware `UTC`, `New York`, and `London` time-of-day bins; daily bars stay on their native bar index. Every parameter used in month `b` is fitted strictly on earlier months `< b`.
+1. **In-memory time grid.** Intraday bars (`5m`, `15m`, `60m`, `240m`) sit on an in-memory UTC grid of complete days (a forecast also covers an unfinished last day) with daylight-saving-aware `UTC`, `New York`, and `London` time-of-day bins; daily bars stay on their native bar index. Every parameter used in month `b` is fitted strictly on earlier months `< b`.
 2. **Causal baseline model (`B*`).** For returns (and signed order flow when provided), a ladder of past-only Student-t models (`B1MT`, `B1MG`, two-component asymmetric `B2C`/`B2CL`, plus optional causal Parkinson OHLC range innovation) is fitted across `UTC`/`NY`/`LON` seasonality profiles. Return forecasts **never** use contemporaneous same-bar flow. For the search, the shortest past-only code is selected as `B*`. `forecast()` averages the models by their past score, adds the new model of v1.4, and gives a Student-t density with an empirical-Bayes winsorized multi-step variance forecast.
 3. **Program families.** Each family searches a typed grammar of readable rules on `B*` residuals:
    - `CLOCK-LOC` / `CLOCK-FLOC`: fixed clock times on returns or Fourier-detrended order flow (all days or weekday/calendar masks).
