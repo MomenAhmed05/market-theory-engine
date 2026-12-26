@@ -15,7 +15,7 @@ _GL_U = np.ascontiguousarray(0.5 * (_GL_X + 1.0), dtype=np.float64)
 _GL_WT = np.ascontiguousarray(0.5 * _GL_W, dtype=np.float64)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def digamma_njit(x: float) -> float:
     """Accurate digamma psi(x) for x > 0 (max abs error < 1e-13)."""
     r = 0.0
@@ -38,7 +38,7 @@ def digamma_njit(x: float) -> float:
     return r
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def c_nu_and_grad(nu: float, gl_u: np.ndarray, gl_wt: np.ndarray) -> tuple[float, float]:
     """Exact centering constant c(nu) = E[(nu+1) Z^2 / (nu - 2 + Z^2)] for Z ~ t_nu and dc/dnu.
 
@@ -98,7 +98,7 @@ def t_logpdf_bits(z, nu):
     return ln / LN2
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def garch_h(e: np.ndarray, mu: float, omega: float, alpha: float, beta: float, h0: float) -> np.ndarray:
     """GARCH(1,1) conditional scale-squared recursion."""
     n = e.shape[0]
@@ -111,7 +111,7 @@ def garch_h(e: np.ndarray, mu: float, omega: float, alpha: float, beta: float, h
     return h
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def tgas_h(e: np.ndarray, mu: float, omega: float, alpha: float, beta: float, nu: float, h0: float) -> np.ndarray:
     """Score-driven Student-t (Beta-t-GARCH) conditional scale-squared recursion."""
     n = e.shape[0]

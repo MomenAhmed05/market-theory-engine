@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "market-theory-engine"
-version = "1.4.2"
+version = "1.4.3"
 description = "Discover, test, and date readable market mechanisms, forecast full return densities and volatility, detect hidden forced-unwind panels, and generate calibrated synthetic markets."
 readme = "README.md"
 requires-python = ">=3.10"

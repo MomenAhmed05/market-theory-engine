@@ -28,7 +28,7 @@ def _make_synth_df(days: int = 120, seed: int = 42, plant_clock: bool = False) -
 
 
 def test_exports_and_mcp_tools():
-    assert mte.__version__.startswith("1.4.2")
+    assert mte.__version__.startswith("1.4.3")
     for sym in ("scan", "forecast", "date", "scan_panel", "tradeable", "describe", "prepare", "MTEGenV3"):
         assert hasattr(mte, sym)
     assert {f.__name__ for f in mcp_server.TOOLS} == {"mte_check", "mte_check_file", "mte_forecast", "mte_date_file", "mte_panel_file", "mte_scorecard"}

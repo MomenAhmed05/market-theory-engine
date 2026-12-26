@@ -18,12 +18,12 @@ MAX_IT = 50
 TOL = 1e-10
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _lt(u: float, nu: float) -> float:
     return -(nu + 1.0) / 2.0 * math.log1p(u * u / nu)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _solve(H: np.ndarray, g: np.ndarray) -> np.ndarray:
     """Solve H x = g for small dense symmetric H (Gaussian elimination with partial pivoting)."""
     k = g.size
@@ -59,7 +59,7 @@ def _solve(H: np.ndarray, g: np.ndarray) -> np.ndarray:
     return x
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _neg_def(H: np.ndarray) -> bool:
     """True iff symmetric H is negative definite (Cholesky of -H succeeds)."""
     k = H.shape[0]
@@ -78,7 +78,7 @@ def _neg_def(H: np.ndarray) -> bool:
     return True
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _map(
     z: np.ndarray,
     nu: np.ndarray,
@@ -166,7 +166,7 @@ def _map(
     return th
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _prequential(
     z: np.ndarray,
     nu: np.ndarray,

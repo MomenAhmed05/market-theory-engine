@@ -29,7 +29,7 @@ def _sig(x: float) -> float:
 # ---------------------------------------------------------------------------
 # 0. IID Student-t (B0) & log-HAR-t (B1HAR0): value + exact analytical gradients
 # ---------------------------------------------------------------------------
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def b0_t_negll_grad(e: np.ndarray, mu: float, h: float, nu: float) -> tuple[float, np.ndarray]:
     n = e.shape[0]
     c = math.lgamma(0.5 * (nu + 1.0)) - math.lgamma(0.5 * nu) - 0.5 * math.log(nu * math.pi)
@@ -95,7 +95,7 @@ def fit_b0_t_fast(e: np.ndarray, start: np.ndarray | None = None) -> dict:
             "negll": float(res.fun) * e.shape[0] if math.isfinite(res.fun) else 1e300}
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def har_t_h(
     e: np.ndarray, mu: float, c0: float, c1: float, c2: float, c3: float, h0: float, eps: float
 ) -> np.ndarray:
@@ -129,7 +129,7 @@ def har_t_h(
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def har_t_negll_grad(
     e: np.ndarray, mu: float, c0: float, c1: float, c2: float, c3: float, nu: float, h0: float, eps: float
 ) -> tuple[float, np.ndarray]:
@@ -339,7 +339,7 @@ def multi_step_har(
 # ---------------------------------------------------------------------------
 # 1. Plain GARCH(1,1)-t: value + exact analytical gradient
 # ---------------------------------------------------------------------------
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def garch_t_negll_grad(
     e: np.ndarray, mu: float, omega: float, alpha: float, beta: float, nu: float, h0: float
 ) -> tuple[float, np.ndarray]:
@@ -464,7 +464,7 @@ def fit_garch_t_fast(e: np.ndarray, start: np.ndarray | None = None) -> dict:
 # ---------------------------------------------------------------------------
 # 2. Score-driven Beta-t-GARCH (TGAS): value + exact analytical gradient
 # ---------------------------------------------------------------------------
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def tgas_negll_grad(
     e: np.ndarray, mu: float, omega: float, alpha: float, beta: float, nu: float, h0: float
 ) -> tuple[float, np.ndarray]:
@@ -599,7 +599,7 @@ def fit_tgas_fast(e: np.ndarray, start: np.ndarray | None = None) -> dict:
 # ---------------------------------------------------------------------------
 # 3. B2C_ASYM: Two-component centered asymmetric Beta-t-GARCH
 # ---------------------------------------------------------------------------
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def b2c_qs_h(
     e: np.ndarray,
     x_exo: np.ndarray,
@@ -666,7 +666,7 @@ def b2c_qs_h(
     return q_arr, s_arr, h_arr
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def b2c_negll_grad(
     e: np.ndarray,
     x_exo: np.ndarray,

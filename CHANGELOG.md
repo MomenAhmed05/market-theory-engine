@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.3
+
+Two faults in live forecasts are repaired, and the program is faster. There is no new search or forecast model, and the benchmark numbers do not change.
+
+### Fixed
+- **`forecast(..., horizons=...)`: wrong variance in the last rows of a file.** The engine did not know the usual size of moves in the hours after the end of the table. Example USDCHF, 15-minute bars, last row: 1.79 times the right value for the next hour, 0.94 for 6 hours and 0.36 for 24 hours. If you used the last rows for live work, run them again. Earlier rows were right.
+- **`forecast()` left out the bars of an unfinished last day** and did not say so. It now goes up to the last bar of the file. `scan()` still uses complete days only.
+- **`--oov`, first rows of a file:** two inputs were filled with later values.
+- **`--oov`, after the scan:** `date()` failed on a finding of this search.
+- **`--oov`, help text:** it now says that the default questions run too.
+- **One clock search** used random numbers that changed with every start of the program. The same file now always gives the same result.
+
+### Better
+- **Faster, with the same numbers.** `forecast()` is 1.6 times faster on one core and 5.3 times on eight; `scan(exact=True)` is 1.3 times faster on one core and 2.3 times on eight (measured on one computer).
+- **`n_jobs`** for `forecast()` and `scan()`: the number of cores. The result does not depend on it.
+
 ## 1.4.2
 
 More weak forced sellers are found, faults in the check after costs are repaired, and wrong sentences on our pages are corrected.

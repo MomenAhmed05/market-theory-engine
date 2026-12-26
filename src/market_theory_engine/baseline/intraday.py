@@ -19,7 +19,7 @@ _SHARE_LOW = 0.25    # smallest share of either model
 _VOL_CAP = 10.0      # traded volume above ten times its time-of-day norm counts as ten times
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _slot_past(u: np.ndarray, bins: np.ndarray, lam: float, head: float) -> np.ndarray:
     """out[t] = running average of u over earlier bars with the time of day bins[t]; bins may be longer than u by one."""
     state = np.full(288, head)

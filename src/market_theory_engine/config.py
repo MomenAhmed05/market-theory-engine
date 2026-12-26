@@ -66,6 +66,7 @@ class EngineConfig:
     flow_tod_mean_mdl: bool = True       # MDL-selectable EB-shrunk ToD mean for flow factor
     use_ohlc_range_mdl: bool = True      # MDL-selectable Parkinson range innovation when OHLC exists
     use_vol_surprise_mdl: bool = False   # optional volume-surprise volatility innovation (off by default)
+    n_jobs: int = 1                      # cores for one call; the output does not depend on it
     causal_return_forecast: bool = True  # strictly forbid contemporaneous flow_t in return prediction
     var_window_days: int = 30
     var_shrink_m0: float = 200.0         # EB shrinkage weight toward theoretical nu/(nu-2)
@@ -125,4 +126,5 @@ class EngineConfig:
     exact_bstar: tuple[str, str] = ("B2C@UTC", "B1MT@UTC")   # fixed baseline ("ladder" = full ladder)
 
     # Execution
+    n_jobs: int = 1
     extra: dict = field(default_factory=dict)

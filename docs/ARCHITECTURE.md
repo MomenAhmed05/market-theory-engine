@@ -12,6 +12,7 @@ src/market_theory_engine/
   tradeable.py           Fresh-holdout cost-adjusted edge evaluator
   check.py               One-command workflow (Binance public archive fetch + plain-English verdicts)
   card.py                PNG verdict card renderer
+  parallel.py            Several cores with the same numbers on any number of them (n_jobs)
   report.py              Self-contained Markdown & offline HTML report generator
   cli.py                 CLI entry point (`mte check|scan|forecast|date|panel|generate`)
   mcp_server.py          MCP server (`mte-mcp`, 6 tools)

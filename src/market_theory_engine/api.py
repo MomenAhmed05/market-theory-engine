@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from dataclasses import replace
 import math
 
 import numpy as np
@@ -9,9 +10,10 @@ import pandas as pd
 
 from .baseline import intraday as _intraday, ladder as _ladder
 from .config import DEFAULT_DAYS, DEFAULT_FAMILIES, EngineConfig, MIN_DAYS, _Default
+from .parallel import cores, one_blas_thread
 from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.4.2"
+__version__ = "1.4.3"
 __all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
 # Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly
@@ -105,6 +107,7 @@ def forecast(
     horizons: tuple[int, ...] = (),
     config: EngineConfig | None = None,
     return_meta: bool = False,
+    n_jobs: int | None = None,
 ):
     """Per-bar strictly causal Student-t density & multi-step variance forecast.
 
@@ -116,10 +119,16 @@ def forecast(
     the ladder (all its members, weighted by their score on earlier days), and one like the daily model with two more inputs, the size of the move at the same time of day
     and the traded volume (``baseline/intraday.py``). The past score sets the share of the second one, from 25% to 75%.
     On 5- and 15-minute bars it speaks for the next hour only.
+
+    The rows go up to the last bar of the table, also when its last day is not complete.
+
+    ``n_jobs``: cores to use (1 when not given). The numbers do not depend on it.
     """
     cfg = config or EngineConfig()
+    if n_jobs is not None:
+        cfg = replace(cfg, n_jobs=int(n_jobs))
     s = data if isinstance(data, MarketStream) else build_stream(
-        data, days=days, presample_days=cfg.presample_days
+        data, days=days, presample_days=cfg.presample_days, keep_incomplete_last_day=True      # the search needs whole days, a forecast does not
     )
     if not np.nanmax(np.abs(s.r), initial=0.0) > 0:
         raise ValueError("the price never changes, so there is nothing to forecast")
@@ -136,7 +145,12 @@ def forecast(
         best, bits = {"r": cfg.daily_forecast_member + "@UTC"}, {}
         grids = {"r": {k: _ladder.to_grid(m, F, k) for k in ("z", "nu", "mu", "sig") + tuple(f"vh{h}" for h in hz)}}
     else:
-        best, bits, grids = _ladder.ladder(s, cfg=cfg, H=hz, causal_return=True, past_choice=True)
+        # 5-minute to 4-hour bars: a second model joins the ladder. On 5- and 15-minute bars it speaks for the next hour
+        # only; longer horizons stay with the ladder.
+        second = cfg.short_bar_forecast_member if s.bar_steps in (1, 3) else cfg.intraday_forecast_member if 12 <= s.bar_steps <= 48 else ""
+        near = tuple(h for h in hz if s.bar_steps >= 12 or h * s.bar_steps <= 12)
+        with cores(cfg.n_jobs):
+            best, bits, grids = _ladder.ladder(s, cfg=cfg, H=hz, causal_return=True, past_choice=True, beside=(second, near) if second else None)
     g = {k: np.asarray(v, dtype=np.float64) for k, v in grids["r"].items() if k in ("mu", "sig", "nu") or k.startswith("vh")}
     bpd = 1 if s.bar_steps >= 288 else max(1, int(round(288 / s.bar_steps)))
 
@@ -151,13 +165,8 @@ def forecast(
 
     var = variances(g)
     mu, sig, nu = g["mu"], g["sig"], g["nu"]
-    second = cfg.short_bar_forecast_member if s.bar_steps in (1, 3) else cfg.intraday_forecast_member if 12 <= s.bar_steps <= 48 else ""
-    if second:
-        # 5-minute to 4-hour bars: a second model joins the ladder. Its share follows its past score.
-        # On 5- and 15-minute bars it speaks for the next hour only; longer horizons stay with the ladder.
-        near = tuple(h for h in hz if s.bar_steps >= 12 or h * s.bar_steps <= 12)
-        m, F = _ladder.fit_member(s, "r", second, cfg, H=near, causal_return=True)
-        q = {k: np.asarray(_ladder.to_grid(m, F, k), dtype=np.float64) for k in ("mu", "sig", "nu") + tuple(f"vh{h}" for h in near)}
+    if "beside" in grids:        # the share of the second model follows its past score
+        q = {k: np.asarray(v, dtype=np.float64) for k, v in grids["beside"].items()}
         share = _intraday.share(_intraday.score(s.r, q["mu"], q["sig"], q["nu"]), _intraday.score(s.r, mu, sig, nu),
                                 np.asarray(s.ts_sec) // 86_400)
         for h, v in variances(q).items():
@@ -184,20 +193,23 @@ def scan(
     oov: bool | None = None,
     config: EngineConfig | None = None,
     exact: bool | None = None,
+    n_jobs: int | None = None,
 ) -> dict:
     """In-memory two-stage mechanism discovery (zero temp parquet I/O, zero globals).
 
-    ``exact=True`` adds more questions with an exact whole-day-flip test (always on from bars of one hour).
+    ``exact=True`` adds more questions with an exact whole-day-flip test (always on from bars of one hour). ``n_jobs``:
+    cores to use; the result does not depend on it.
 
     Searches the first 2/3 of the window, confirms every candidate on the last 1/3 with
     safe non-day-multiple shift nulls and 2-half stability checks, optionally runs the
     self-calibrating out-of-vocabulary family (``oov=True``), and deduplicates >50% episode overlap.
     """
-    from dataclasses import replace
     from .discovery.exact_run import one_table
     from .discovery.pipeline import s2_search_confirm
 
     cfg = config or EngineConfig()
+    if n_jobs is not None:
+        cfg = replace(cfg, n_jobs=int(n_jobs))
     one_table(data)
     if exact is not None:
         cfg = replace(cfg, exact=bool(exact))
@@ -208,7 +220,8 @@ def scan(
     s = data if isinstance(data, MarketStream) else build_stream(
         data, days=_window(data, days), presample_days=cfg.presample_days,
     )
-    res, s2, grids_full = s2_search_confirm(s, cfg)
+    with cores(cfg.n_jobs), one_blas_thread():
+        res, s2, grids_full = s2_search_confirm(s, cfg)
     res["S2_confirm"] = s2
     res["search_end"] = s2["search_end"]
     res["world_meta"] = s.meta
@@ -286,6 +299,10 @@ def date(
             d = exact_run.date_items(P1, [item], cfg, alpha, n_perm)[0]
             out.append(_jsonable(d if d is None else {**d, "family": item.get("family"), "program_desc": describe(item)}))
             continue
+        if item.get("family") == "OOV" and isinstance(item.get("program"), dict) and item.get("bars") is None:
+            from .discovery.oov import episode_bars_for_grids
+
+            item = {**item, "bars": episode_bars_for_grids(s, item["program"], grids, prior_n0=cfg.prior_n0)}
         d = date_program(s, zr, zf, item, alpha=alpha, n_perm=n_perm, seed=7 + i, cond_set=cfg.cond_set)
         if d is not None:
             d["family"] = item.get("family")

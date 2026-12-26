@@ -188,8 +188,9 @@ def _prefix_r(r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return cs, cn
 
 
-def episode_bars(s: MarketStream, prog: Program | dict, cond_set: tuple[str, ...] = ()) -> np.ndarray:
-    """Sorted unique episode bar indices of any Program."""
+def episode_bars(s: MarketStream, prog: Program | dict, cond_set: tuple[str, ...] = (), grids: dict | None = None) -> np.ndarray:
+    """Sorted unique episode bar indices of any Program. A rule of the custom search (OOV) looks at what the forecast
+    left over, so it needs ``grids`` (or its stored bars)."""
     p = as_program(prog)
     n = s.ts.size
     valid = s.valid
@@ -237,8 +238,10 @@ def episode_bars(s: MarketStream, prog: Program | dict, cond_set: tuple[str, ...
         parts = [np.arange(t + 1, min(n, t + w + 1), dtype=np.int64) for t in ticks if t + 1 < n]
         return np.unique(np.concatenate(parts)) if parts else np.zeros(0, dtype=np.int64)
     if fam == "OOV":
-        from .oov import episode_bars_oov
-        return episode_bars_oov(s, pr)
+        if grids is None:
+            raise ValueError("a rule of the custom search needs the forecast of the scan: pass grids")
+        from .oov import episode_bars_for_grids
+        return episode_bars_for_grids(s, pr, grids)
     if fam == "STATE-X":
         if "bars" in p.meta and p.meta["bars"] is not None:
             return np.unique(np.asarray(p.meta["bars"], dtype=np.int64))

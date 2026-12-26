@@ -14,6 +14,7 @@ import heapq
 import json
 import math
 import pathlib
+import zlib
 
 import numpy as np
 from numba import njit
@@ -35,12 +36,12 @@ SERIES_K = 14
 SERIES_RHO = 0.2
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _logt(u: float, nu: float) -> float:
     return -(nu + 1.0) / 2.0 * math.log1p(u * u / nu)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _add_entry(c: np.ndarray, z: float, x: float, nu: float, gc: float, K: int) -> float:
     a = math.sqrt(nu)
     w = complex(z - gc * x, -a)
@@ -54,7 +55,7 @@ def _add_entry(c: np.ndarray, z: float, x: float, nu: float, gc: float, K: int) 
     return abs(w) / abs(x) if x != 0.0 else 1e300
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _fit_general(zz: np.ndarray, xx: np.ndarray, vv: np.ndarray, bb: np.ndarray, rms2: np.ndarray, nblk: int) -> np.ndarray:
     m = zz.size
     K = SERIES_K
@@ -120,7 +121,7 @@ def _fit_general(zz: np.ndarray, xx: np.ndarray, vv: np.ndarray, bb: np.ndarray,
     return gam
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _fit_vol(zz: np.ndarray, vv: np.ndarray, bb: np.ndarray, nblk: int) -> np.ndarray:
     gam = np.zeros(nblk)
     cur = 0.0
@@ -149,7 +150,7 @@ def _fit_vol(zz: np.ndarray, vv: np.ndarray, bb: np.ndarray, nblk: int) -> np.nd
     return gam
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _episode_bars_njit(ticks: np.ndarray, valid: np.ndarray, w_post: int, n: int) -> tuple[np.ndarray, np.ndarray]:
     bars = np.empty(ticks.size * w_post, np.int64)
     tk = np.empty(ticks.size * w_post, np.int64)
@@ -171,14 +172,14 @@ def _episode_bars_njit(ticks: np.ndarray, valid: np.ndarray, w_post: int, n: int
     return bars[:m], tk[:m]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _reversal_njit(cs: np.ndarray, cn: np.ndarray, t0: int, w: int) -> float:
     if t0 - w < 0 or cn[t0] - cn[t0 - w] != w:
         return np.nan
     return -(cs[t0] - cs[t0 - w])
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _clock_one(
     ticks: np.ndarray,
     valid: np.ndarray,
@@ -268,7 +269,7 @@ def _clock_one(
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _family_clock_njit(
     tick_lists: np.ndarray,
     tick_ptr: np.ndarray,
@@ -300,7 +301,7 @@ def _family_clock_njit(
     return res
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _fast_clock_accum_njit(
     z_u: np.ndarray,
     nu: np.ndarray,
@@ -469,7 +470,7 @@ def _fast_clock_accum_njit(
     return m7, mny, mlon, msp, cpsi, cinf, cpsv, cinv, cs_r, cn_r
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _rotate_within_day_njit(
     z: np.ndarray,
     scored: np.ndarray,
@@ -505,7 +506,7 @@ def _rotate_within_day_njit(
     return z2
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _rotate_pair_njit(
     zr: np.ndarray,
     zf: np.ndarray,
@@ -544,7 +545,7 @@ def _rotate_pair_njit(
     return a, b
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _periodic_props_njit(
     ok: np.ndarray,
     xp: np.ndarray,
@@ -620,7 +621,7 @@ def _periodic_props_njit(
     return c_stat[idx], c_P[idx], c_ph[idx], c_kind[idx], c_sgn[idx]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _statex_score_shift_njit(
     sh: int,
     n: int,
@@ -1545,10 +1546,12 @@ def run_clock_signed(
             g_ex = full_fit - base_fit - l_struct
             if g_ex <= 0.0:
                 continue
-            rng = np.random.default_rng(seed + hash((tgt, zone)) % 10000)
+            rng = np.random.default_rng(seed + zlib.crc32(f"{tgt}/{zone}".encode()) % 10000)
+
+            turn = nulls.InOrder(lambda rng=rng: rng.integers(12, DAY - 12, size=uniq_days.size))
 
             def _draw(j: int) -> dict[str, float]:
-                offs = rng.integers(12, DAY - 12, size=uniq_days.size)
+                offs = turn(j)
                 rot_bar = offs[day_arr[ok_slot]]
                 return {"CS": _best_for_rot(rot_bar)[0]}
 
@@ -1724,9 +1727,10 @@ def run_clock_ret(
     a_f = float(cfg.alpha) / max(1, nf)
     rng = np.random.default_rng(seed)
     obs = val if (ex is not None and ex > 0.0) else -1e9
+    shift = nulls.InOrder(lambda: int(rng.integers(7, 61)))
     vals_n, taus, ks, _, nplan, dec = nulls.run_sequential(
         {"C": obs},
-        lambda _j: {"C": _best(int(rng.integers(7, 61)))[0]},
+        lambda j: {"C": _best(shift(j))[0]},
         a_f, tail_gpd={"frac": 0.1, "n0": 250}, need_positive=True,
     )
     acc = bool(prog is not None and val > taus["C"] and val > 0.0 and ex is not None and ex > 0.0)
@@ -2070,9 +2074,10 @@ def run_dated(
     a_f = float(cfg.alpha) / max(1, nf)
     rng = np.random.default_rng(seed)
     obs = val if (prog is not None and ex is not None and ex > 0.0) else -1e9
+    shift = nulls.InOrder(lambda: int(rng.integers(7, 61)))
     vals_n, taus, ks, _, nplan, dec = nulls.run_sequential(
         {"D": obs},
-        lambda _j: {"D": _best(int(rng.integers(7, 61)))[0]},
+        lambda j: {"D": _best(shift(j))[0]},
         a_f, tail_gpd=None, need_positive=True,
     )
     acc = bool(prog is not None and val > taus["D"] and val > 0.0 and ex is not None and ex > 0.0)
@@ -2462,8 +2467,10 @@ def run_statex(
         ep_lrv_rvol = np.zeros(0, dtype=np.float64)
         ep_lrv_floc = np.zeros(0, dtype=np.float64)
 
-    def _draw(_j: int) -> dict[str, float]:
-        sh = (int(rng.integers(7, 61)) * DAY) % n
+    shift = nulls.InOrder(lambda: int(rng.integers(7, 61)))
+
+    def _draw(j: int) -> dict[str, float]:
+        sh = (shift(j) * DAY) % n
         bl, bf, bv = _statex_score_shift_njit(
             sh, n, ep_ptr, ep_bars, ep_dirs, ep_is_sign, ep_mask,
             ep_lrv_rloc, ep_lrv_rvol, ep_lrv_floc,
@@ -2687,9 +2694,10 @@ def statex_confirm(
 
     n_null = nulls.n_max(alpha_c)
     rng = np.random.default_rng(seed)
+    shift = nulls.InOrder(lambda: int(rng.integers(7, 61)))
     vals_n, taus, ks, _, _, dec = nulls.run_sequential(
         {"C": float(G)},
-        lambda _j: {"C": _eval_shifted(int(rng.integers(7, 61)) * DAY, conf_mask)},
+        lambda j: {"C": _eval_shifted(shift(j) * DAY, conf_mask)},
         alpha_c,
         n=n_null,
         tail_gpd=None,
@@ -2755,9 +2763,10 @@ def dated_confirm(
 
     n_null = nulls.n_max(alpha_c)
     rng = np.random.default_rng(seed)
+    shift = nulls.InOrder(lambda: int(rng.integers(7, 61)))
     vals_n, taus, ks, _, _, dec = nulls.run_sequential(
         {"C": float(G)},
-        lambda _j: {"C": _eval_shift(int(rng.integers(7, 61)), conf_mask)},
+        lambda j: {"C": _eval_shift(shift(j), conf_mask)},
         alpha_c,
         n=n_null,
         tail_gpd=None,

@@ -1,6 +1,7 @@
 """In-memory zero-global discovery pipeline with two-stage search and confirmation."""
 from __future__ import annotations
 
+from functools import partial
 import time
 
 import numpy as np
@@ -8,6 +9,7 @@ import pandas as pd
 
 from ..baseline import ladder as _ladder
 from ..config import EngineConfig
+from ..parallel import run_all
 from ..stream import MarketStream
 from . import families, fitting, nulls, oov
 from .program import episode_bars
@@ -96,27 +98,28 @@ def _harmonic_detrend_flow(
     return {**base_f, "z": fitting.adjusted_z(zf, fr)}
 
 
-def _fit_chosen_grids(s: MarketStream, best: dict[str, str], cfg: EngineConfig) -> dict[str, dict[str, np.ndarray]]:
-    grids = {}
-    for fac in ("r", "f"):
+def _fit_chosen_grids(s: MarketStream, best: dict[str, str], cfg: EngineConfig, solved: dict | None = None) -> dict[str, dict[str, np.ndarray]]:
+
+    def one(fac):
         spec = best.get(fac, "none")
         if fac == "f" and (not s.has_flow or spec == "none"):
-            n = s.ts.size
-            grids["f"] = {k: np.full(n, np.nan, dtype=np.float64) for k in ("z", "nu", "mu", "sig")}
-            continue
-        m, F = _ladder.fit_member(s, fac, spec, cfg, H=(), causal_return=True)
-        grids[fac] = {k: _ladder.to_grid(m, F, k) for k in ("z", "nu", "mu", "sig")}
-    return grids
+            return {k: np.full(s.ts.size, np.nan, dtype=np.float64) for k in ("z", "nu", "mu", "sig")}
+        store = _ladder.carry_over(solved[fac], s, fac, spec) if solved and fac in solved else None
+        m, F = _ladder.fit_member(s, fac, spec, cfg, H=(), cache=store, causal_return=True)
+        return {k: _ladder.to_grid(m, F, k) for k in ("z", "nu", "mu", "sig")}
+
+    return dict(zip(("r", "f"), run_all([partial(one, fac) for fac in ("r", "f")])))
 
 
-def run_world(s: MarketStream, cfg: EngineConfig, best_override: dict[str, str] | None = None, grids_override: dict | None = None) -> dict:
+def run_world(s: MarketStream, cfg: EngineConfig, best_override: dict[str, str] | None = None, grids_override: dict | None = None,
+              solved: dict | None = None) -> dict:
     """Run all configured discovery families on one in-memory MarketStream."""
     t0 = time.perf_counter()
     fams = tuple(f for f in cfg.families if not (not s.has_flow and f in ("CLOCK-FLOC", "FLOW-STATE")))
     if best_override is not None and grids_override is not None:
         best, bits, grids = best_override, {}, grids_override
     else:
-        best, bits, grids = _ladder.ladder(s, cfg=cfg, H=(), causal_return=True)
+        best, bits, grids = _ladder.ladder(s, cfg=cfg, H=(), causal_return=True, keep=solved)
     t_lad = time.perf_counter() - t0
     fsec = {"ladder": round(t_lad, 2)}
 
@@ -382,10 +385,12 @@ def s2_search_confirm(s: MarketStream, cfg: EngineConfig) -> tuple[dict, dict, d
     cut_idx = int(ts.size * 2 / 3)
     cut_ts = ts[cut_idx]
     s_search = slice_stream(s, end_ts=cut_ts)
-    res = run_world(s_search, cfg)
+    solved: dict = {}
+    res = run_world(s_search, cfg, solved=solved)
     old = list(res.get("accepted", []))
 
-    grids_full = _fit_chosen_grids(s, res["B_star"], cfg)
+    grids_full = _fit_chosen_grids(s, res["B_star"], cfg, solved)
+    solved.clear()
     conf_mask = np.asarray(ts >= cut_ts, dtype=bool)
     a_c = float(cfg.alpha) / max(1, len(old))
     kept = []

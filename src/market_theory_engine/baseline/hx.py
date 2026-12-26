@@ -24,7 +24,7 @@ PRIOR = np.array([0.16, 0.0, 0.0, 0.61, 0.191, 0.08, 0.0, 0.022, 0.008, 0.0], dt
 _MOVE_CAP = 30.0     # a move above 30 times the usual size (nearly always a broken price) counts as 30 times
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _ewm_past(a: np.ndarray, lam: float, h0: float) -> np.ndarray:
     """out[t] = exponential average of a[0..t-1] (strictly earlier bars); length len(a) + 1."""
     out = np.empty(a.shape[0] + 1, dtype=np.float64)
@@ -40,7 +40,7 @@ def _lam(span: float) -> float:
     return 1.0 - (2.0 / (span + 1.0) if span > 1.0 else 1.0)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _caps(u: np.ndarray, head: float) -> np.ndarray:
     """_MOVE_CAP times the mean of the earlier (limited) values of u."""
     out = np.empty_like(u)

@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.4.2-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.4.3-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Find the market patterns that survive a fair test. Date when they start or stop. Every loss published.**
 
@@ -114,7 +114,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # market-theory-engine 1.4.2
+mte --version    # market-theory-engine 1.4.3
 ```
 
 ## Quick start
@@ -133,7 +133,7 @@ mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 The report is short (made-up market with a rise at 09:00 UTC):
 
 ```text
-mte 1.4.2 check | five
+mte 1.4.3 check | five
 
 data       2025-01-01 .. 2025-03-06 23:55, 18,720 5-minute bars
 test       search to 2025-02-13 08:00, confirm on the unseen rest
@@ -165,6 +165,7 @@ fc = mte.forecast("bars.parquet", horizons=(12, 288))
 print(fc.head())  # ts, mu_bp, sigma_bp, dof, var_bp2, var_12_bp2, var_288_bp2
 # mu_bp, sigma_bp, dof and var_bp2 of a row are for the bar of that row, made before it starts.
 # var_12_bp2 of a row is made at the close of that bar and covers the 12 bars after it.
+# The rows go up to the last bar of the file. n_jobs=4 uses four cores and gives the same numbers.
 
 # 2. Discover mechanisms in the most recent 730 days (daily bars: all history)
 findings = mte.scan("bars.parquet")      # exact=True adds the new questions of 1.4

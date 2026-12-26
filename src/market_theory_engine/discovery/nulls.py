@@ -1,10 +1,14 @@
 """Zero-global calibrated null runners, safe shift samplers, and week-shift diagnostics."""
 from __future__ import annotations
 
+from functools import partial
+from threading import Lock
 import math
 from typing import Callable
 
 import numpy as np
+
+from ..parallel import n_cores, run_all
 
 
 def n_max(alpha_family: float, mult: int = 4) -> int:
@@ -62,6 +66,38 @@ def gpd_p(nulls: np.ndarray | list[float], obs: float, frac: float = 0.1) -> flo
     return float(frac * genpareto.sf(obs - u, c, loc=0.0, scale=scale))
 
 
+class InOrder:
+    """Random numbers for copy 0, 1, 2 ... always drawn in this order. Copies are made on several cores, and a copy that asks for
+    its number too early would otherwise get the number of another one."""
+
+    def __init__(self, draw: Callable[[], object]) -> None:
+        self._draw, self._got, self._lock = draw, [], Lock()
+
+    def __call__(self, j: int):
+        with self._lock:
+            while len(self._got) <= j:
+                self._got.append(self._draw())
+            return self._got[j]
+
+
+def _ahead(draw: Callable[[int], dict[str, float]], first: int, total: int) -> Callable[[int], dict[str, float]]:
+    """Draw some copies ahead on several cores. The caller still reads them one by one in the same order and stops at the same
+    copy, so the result is the same; copies after the stop are thrown away."""
+    n = n_cores()
+    if n <= 1:
+        return draw
+    kept: dict[int, dict[str, float]] = {}
+
+    def get(j: int) -> dict[str, float]:
+        if j not in kept:
+            kept.clear()
+            m = min(4 * n, (first if j < first else total) - j)          # never past the planned number of copies
+            kept.update(zip(range(j, j + m), run_all([partial(draw, i) for i in range(j, j + m)])))
+        return kept[j]
+
+    return get
+
+
 def run_sequential(
     obs: dict[str, float],
     draw: Callable[[int], dict[str, float]],
@@ -75,6 +111,7 @@ def run_sequential(
     n_full = int(n) if n is not None else n_max(alpha_family, mult=mult)
     K = k_allowed(alpha_family, n_full)
     n_run = min(n_full, int(tail_gpd["n0"])) if tail_gpd is not None else n_full
+    draw = _ahead(draw, n_run, n_full)
     vals: dict[str, list[float]] = {f: [] for f in obs}
     k = {f: (K + 1 if need_positive and not (obs[f] > 0.0) else 0) for f in obs}
     drawn = 0

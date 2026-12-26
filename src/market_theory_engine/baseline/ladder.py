@@ -13,11 +13,13 @@ Supports:
 from __future__ import annotations
 
 import math
+from functools import partial
 
 import numpy as np
 import pandas as pd
 
 from ..config import EngineConfig
+from ..parallel import n_cores, one_blas_thread, run_all
 from ..stream import MarketStream
 from . import garch_fast, hx, intraday, seasonal, student_t
 
@@ -300,10 +302,16 @@ def run_member(
     flow_tod_mean: bool = False,
     x_exo: np.ndarray | None = None,
     cache: dict | None = None,
+    slopes: dict | None = None,
+    fits: dict | None = None,
 ) -> dict:
-    """Run one baseline ladder member prequentially using compiled analytical gradients."""
+    """Run one baseline ladder member prequentially using compiled analytical gradients.
+
+    ``cache``: daily shapes shared by the members of one time zone. ``slopes``: regressions shared by all time zones (the
+    regressors do not know the zone). ``fits``: volatility fits of this member by block. All three only save repeated work; the
+    caller must give dicts that belong to these data."""
     x, blk, bins = F["x"], F["blk"], F["bin"]
-    D = np.column_stack([F["D"], F["lags"], F["lm"]])
+    D = F["X"] if "X" in F else np.column_stack([F["D"], F["lags"], F["lm"]])
     dt = seasonal.daytype(F["dow"])
     n = x.size
     mu = np.full(n, np.nan, dtype=np.float64)
@@ -313,6 +321,11 @@ def run_member(
     bar_steps = int(F.get("bar_steps", 1))
     min_past = _min_past_bars(bar_steps)
     is_daily = bar_steps >= 288
+    ahead = np.zeros(0, dtype=np.int64)
+    if vh and n:
+        # Bars after the end of the table get the time-of-day widths of the bars one week earlier (and so also its closed hours).
+        p0 = int(np.searchsorted(F["idx"], F["idx"][-1] - (7 if is_daily else 7 * 288), side="right"))
+        ahead = p0 + np.arange(max(vh)) % (n - p0)
 
     is_b0 = member == "B0"
     is_har = member.startswith("B1HAR")
@@ -324,41 +337,56 @@ def run_member(
 
     start = None
     params = []
-    # Cache key for Huber IRLS + seasonal table (shared across TGAS / GARCH-t / B2C with same (D, zone))
-    ckey = (D.shape[1], int(flow_tod_mean), id(bins), int(is_daily)) if cache is not None else None
+
+    def fitted(b, fit):
+        g = fits.get(b) if fits is not None else None
+        if g is None:
+            g = fit()
+            if fits is not None:
+                fits[b] = g
+        return g
+
+    ckey = (D.shape[1], int(flow_tod_mean), int(is_daily))
 
     for b in _blocks(blk):
         tr = np.flatnonzero(blk < b)
         te = np.flatnonzero(blk == b)
         if tr.size < min_past or te.size == 0:
             continue
-        if cache is not None and (ckey, b) in cache:
-            loc, sv = cache[(ckey, b)]
-        else:
-            if is_daily:
-                if D.shape[1] <= 1:
-                    loc = np.full(n, float(np.median(x[tr])), dtype=np.float64)
-                else:
-                    coef = _huber_ridge(D[tr], x[tr], cfg.daily_ridge_lambda)
-                    loc = D @ coef
-                sv = np.ones(n, dtype=np.float64)
+        kept = cache.get((ckey, b)) if cache is not None else None      # small tables only, never arrays as long as the data
+        if kept is None:
+            fprof = tab = None
+            if is_daily and D.shape[1] <= 1:
+                coef = float(np.median(x[tr]))
+            elif is_daily:
+                coef = _huber_ridge(D[tr], x[tr], cfg.daily_ridge_lambda)
+            elif flow_tod_mean:
+                fprof = seasonal.seasonal_mean_eb(x[tr], bins[tr], harmonics=cfg.season_harmonics)
+                coef = _huber(D[tr], (x - fprof[bins])[tr])
             else:
-                if flow_tod_mean:
-                    fprof = seasonal.seasonal_mean_eb(x[tr], bins[tr], harmonics=cfg.season_harmonics)
-                    x_adj = x - fprof[bins]
-                    coef = _huber(D[tr], x_adj[tr])
-                    loc = fprof[bins] + D @ coef
-                else:
+                coef = slopes.get(b) if slopes is not None else None
+                if coef is None:
                     coef = _huber(D[tr], x[tr])
-                    loc = D @ coef
+                    if slopes is not None:
+                        slopes[b] = coef
+        else:
+            coef, fprof, tab = kept
+        if isinstance(coef, float):
+            loc = np.full(n, coef, dtype=np.float64)
+        else:
+            loc = D @ coef if fprof is None else fprof[bins] + D @ coef
+        if is_daily:
+            sv = np.ones(n, dtype=np.float64)
+        else:
+            if tab is None:
                 win = tr[blk[tr] >= b - cfg.season_w_blocks] if b >= cfg.season_w_min_blocks else tr
                 tab = seasonal.seasonal_w(
                     x[win] - loc[win], bins[win], dt[win],
                     shrink=cfg.season_shrink, harmonics=cfg.season_harmonics,
                 )
-                sv = np.maximum(tab[dt, bins], 0.05)
-            if cache is not None:
-                cache[(ckey, b)] = (loc, sv)
+            sv = np.maximum(tab[dt, bins], 0.05)
+        if cache is not None and kept is None:
+            cache[(ckey, b)] = (coef, fprof, tab)
 
         if is_hx and is_daily and cfg.daily_day_factor:
             # weekend width: differs from 1 only when the market also trades Saturday or Sunday; pulled towards 1
@@ -368,6 +396,7 @@ def run_member(
             cnt = np.bincount(dt[tr], minlength=3)[:, None]
             sv = np.maximum(((cnt * tab + HX_DAY_PRIOR) / (cnt + HX_DAY_PRIOR))[dt, bins], 0.05)
 
+        sv_on = np.r_[sv, sv[ahead]]
         w0 = tr[max(0, tr.size - cfg.garch_cap)]
         iw = np.arange(w0, int(tr[-1]) + 1)
         e_win = (x[iw] - loc[iw]) / sv[iw]
@@ -379,28 +408,28 @@ def run_member(
         if is_ix:
             after = (bins[ir[-1]] + bar_steps) % 288 if ir[-1] + 1 >= n else bins[ir[-1] + 1]
             Fh = intraday.features(e_mem, np.r_[bins[ir], after], F["vol"][ir], intraday.bars_per_day(F["day"][iw]), e_win.size)
-            g = hx.fit(Fh[: e_win.size], e_mem[: e_win.size], start=start)
+            g = fitted(b, lambda: hx.fit(Fh[: e_win.size], e_mem[: e_win.size], start=start))
             start = g["raw"]
             h_te = hx.scale(Fh[te - w0], g) ** 2
             if vh:
-                hx.multi_step(vh, te, sv ** 2, e_mem, hx.scale(Fh[te - w0 + 1], g) ** 2, g["nu"],
+                hx.multi_step(vh, te, sv_on ** 2, e_mem, hx.scale(Fh[te - w0 + 1], g) ** 2, g["nu"],
                               cfg.intraday_forecast_persistence)
             g = {"mu": 0.0, "nu": g["nu"], "raw": g["raw"], "h0": float(np.var(e_win)) + 1e-12,
                  **{f"w{j}": float(v) for j, v in enumerate(g["w"])}}
             h_floor = 1e-6 * g["h0"]
         elif is_hx:
             Fh = hx.features(e_mem)
-            g = hx.fit(Fh[: e_win.size], e_mem[: e_win.size], start=start, ridge=cfg.daily_forecast_ridge)
+            g = fitted(b, lambda: hx.fit(Fh[: e_win.size], e_mem[: e_win.size], start=start, ridge=cfg.daily_forecast_ridge))
             start = g["raw"]
             h_te = hx.scale(Fh[te - w0], g) ** 2
             if vh:
-                hx.multi_step(vh, te, sv ** 2, e_mem, hx.scale(Fh[te - w0 + 1], g) ** 2, g["nu"],
+                hx.multi_step(vh, te, sv_on ** 2, e_mem, hx.scale(Fh[te - w0 + 1], g) ** 2, g["nu"],
                               cfg.daily_forecast_persistence)
             g = {"mu": 0.0, "nu": g["nu"], "raw": g["raw"], "h0": float(np.var(e_win)) + 1e-12,
                  **{f"w{j}": float(v) for j, v in enumerate(g["w"])}}
             h_floor = 1e-6 * g["h0"]
         elif is_b0:
-            g = garch_fast.fit_b0_t_fast(e_win, start=start)
+            g = fitted(b, lambda: garch_fast.fit_b0_t_fast(e_win, start=start))
             start = g["raw"]
             h_floor = 1e-6 * max(float(g["h0"]), 1e-12)
             h_val = max(float(g["h"]), h_floor)
@@ -409,8 +438,8 @@ def run_member(
                 i0 = int(te[0])
                 j = te - i0
                 for Hh, out in vh.items():
-                    end_idx = min(sv.size, int(te[-1]) + Hh + 1)
-                    a = sv[i0:end_idx] ** 2
+                    end_idx = min(sv_on.size, int(te[-1]) + Hh + 1)
+                    a = sv_on[i0:end_idx] ** 2
                     if a.size < int(te[-1]) - i0 + Hh + 1:
                         pad = np.empty(int(te[-1]) - i0 + Hh + 1, dtype=np.float64)
                         pad[:a.size] = a
@@ -418,18 +447,18 @@ def run_member(
                         a = pad
                     out[te] = garch_fast._wsum(a, np.ones(Hh, dtype=np.float64))[j] * h_val
         elif is_har:
-            g = garch_fast.fit_har_t_fast(e_win, start=start)
+            g = fitted(b, lambda: garch_fast.fit_har_t_fast(e_win, start=start))
             start = g["raw"]
             h_floor = 1e-6 * max(float(g["h0"]), 1e-12)
             e_ext = np.r_[e_run, 0.0] if vh else e_run
             h_arr = garch_fast.har_t_h(e_ext, g["mu"], g["c0"], g["c1"], g["c2"], g["c3"], g["h0"], g["eps"])
             h_te = np.maximum(h_arr[te - w0], h_floor)
             if vh:
-                garch_fast.multi_step_har(vh, te, w0, sv, e_ext, g)
+                garch_fast.multi_step_har(vh, te, w0, sv_on, e_ext, g)
         elif is_b2c:
             xv_fit = x_exo[iw] if use_exo else None
             xv_run = x_exo[ir] if use_exo else np.zeros(0, dtype=np.float64)
-            g = garch_fast.fit_b2c_fast(e_win, x_exo=xv_fit, start=start)
+            g = fitted(b, lambda: garch_fast.fit_b2c_fast(e_win, x_exo=xv_fit, start=start))
             start = g["raw"]
             h_floor = 1e-6 * max(float(g["h0"]), 1e-12)
             if vh:
@@ -447,10 +476,10 @@ def run_member(
             if vh:
                 q_n = q_arr[te - w0 + 1]
                 s_n = np.maximum(s_arr[te - w0 + 1], h_floor - q_n)
-                garch_fast.multi_step_b2c(vh, te, sv, q_n, s_n, g)
+                garch_fast.multi_step_b2c(vh, te, sv_on, q_n, s_n, g)
         else:
             e_fit = _clip(e_win) if not is_tgas else e_win
-            g = garch_fast.fit_tgas_fast(e_fit, start) if is_tgas else garch_fast.fit_garch_t_fast(e_fit, start)
+            g = fitted(b, lambda: (garch_fast.fit_tgas_fast if is_tgas else garch_fast.fit_garch_t_fast)(e_fit, start))
             start = g["raw"]
             h_floor = 1e-6 * max(float(g["h0"]), 1e-12)
             if not is_tgas:
@@ -465,7 +494,7 @@ def run_member(
             )
             h_te = np.maximum(h_arr[te - w0], h_floor)
             if vh:
-                _multi_step_1c(vh, te, sv, np.maximum(h_arr[te - w0 + 1], h_floor), g, is_tgas)
+                _multi_step_1c(vh, te, sv_on, np.maximum(h_arr[te - w0 + 1], h_floor), g, is_tgas)
 
         sb = sv[te]
         mu[te] = loc[te] + sb * g["mu"]
@@ -495,6 +524,19 @@ def parse_member_spec(spec: str) -> tuple[str, str, str]:
     return base, zone, suffix
 
 
+def _inputs(s: MarketStream, fac: str, group: tuple, cache: dict) -> dict:
+    """Regressors of one group of members, the same in every time zone."""
+    kept = cache.setdefault("inputs", {})
+    if group not in kept:
+        long_ret, _, cr, intercept_only = group
+        F = factor_arrays(s, "with_flow" if s.has_flow else "returns_only", fac, min_win=12, long_ret=long_ret,
+                          causal_return=cr, intercept_only=intercept_only)
+        F["X"] = np.column_stack([F["D"], F["lags"], F["lm"]])
+        kept[group] = F
+    return kept[group]
+
+
+@one_blas_thread()
 def fit_member(
     s: MarketStream,
     fac: str,
@@ -507,14 +549,12 @@ def fit_member(
     """Fit one named member spec (e.g. 'B2CL@NY', 'B2C+PK@UTC', 'B1MT+FM@LON') on ``s``."""
     base, zone, suffix = parse_member_spec(spec)
     sz = s.with_zone(zone)
-    stream_mode = "with_flow" if s.has_flow else "returns_only"
     intercept_only = (base == "B0" or base.endswith("0"))
     long_ret = base.endswith("L")
     cr = cfg.causal_return_forecast if causal_return is None else bool(causal_return)
-    F = factor_arrays(
-        sz, stream_mode, fac, min_win=12, long_ret=long_ret,
-        causal_return=cr, intercept_only=intercept_only,
-    )
+    group = (long_ret, fac, cr, intercept_only)
+    F0 = _inputs(s, fac, group, cache if cache is not None else {})
+    F = {**F0, "bin": sz.tod[F0["idx"]].astype(np.int64)}      # a zone changes only the time of day
     flow_tod_mean = (suffix == "FM")
     x_exo = None
     if suffix == "PK":
@@ -522,25 +562,81 @@ def fit_member(
     elif suffix == "VS":
         x_exo = _causal_vol_surprise_z(sz, F["idx"], F["blk"], F["bin"])
     # Share cache keyed cleanly by (zone, long_ret, flow_tod_mean, fac, causal_return, intercept_only)
-    local_cache = None
+    local_cache = slopes = fits = None
     if cache is not None:
         ck = (zone, long_ret, flow_tod_mean, fac, cr, intercept_only)
         local_cache = cache.setdefault(ck, {})
-    m = run_member(F, base, cfg, H=H, flow_tod_mean=flow_tod_mean, x_exo=x_exo, cache=local_cache)
+        slopes = cache.setdefault("slopes", {}).setdefault(group, {})
+        fits = cache.setdefault("fits", {}).setdefault((fac, spec), {})
+    m = run_member(F, base, cfg, H=H, flow_tod_mean=flow_tod_mean, x_exo=x_exo, cache=local_cache, slopes=slopes, fits=fits)
     return m, F
 
 
+def carry_over(old: dict, s: MarketStream, fac: str, spec: str) -> dict:
+    """Store for one member on a longer table, filled with all blocks that a fit on its first part has already solved.
+
+    A block uses earlier rows only. So when the first rows of both tables are equal, its solution is equal too. That is
+    compared here, number by number; an empty store comes back when anything differs."""
+    base, zone, suffix = parse_member_spec(spec)
+    group = (base.endswith("L"), fac, old["cr"], base == "B0" or base.endswith("0"))
+    new: dict = {}
+    A = old.get("inputs", {}).get(group)
+    if A is None or suffix in ("PK", "VS") or base.startswith(("B1HX", "B1IX")):      # these read more columns than compared here
+        return new
+    B, m = _inputs(s, fac, group, new), A["x"].size
+    same = 0 < m <= B["x"].size and all(np.array_equal(A[k], B[k][:m]) for k in ("x", "X", "idx", "blk", "dow"))
+    if not same or (np.diff(B["blk"]) < 0).any() or not np.array_equal(old["tod"][zone][A["idx"]], s.with_zone(zone).tod[A["idx"]]):
+        return new
+    last = int(A["blk"][-1])
+    ck = (zone, base.endswith("L"), suffix == "FM", *group[1:])
+    new["slopes"] = {group: {b: v for b, v in old.get("slopes", {}).get(group, {}).items() if b <= last}}
+    new[ck] = {k: v for k, v in old.get(ck, {}).items() if k[1] <= last}
+    new["fits"] = {(fac, spec): {b: v for b, v in old.get("fits", {}).get((fac, spec), {}).items() if b <= last}}
+    return new
+
+
+def _beside(s, beside, cfg, cr, cache) -> dict:
+    spec, H = beside
+    m, F = fit_member(s, "r", spec, cfg, H=H, cache=cache, causal_return=cr)
+    return {k: to_grid(m, F, k) for k in ("mu", "sig", "nu") + tuple(f"vh{int(h)}" for h in H)}
+
+
+def _prepare(s, fac, specs, cr, cache) -> None:
+    """Regressions that several members need, solved block by block on several cores before the members start."""
+    jobs = []
+    for sp in specs:
+        base, _, suffix = parse_member_spec(sp)
+        group = (base.endswith("L"), fac, cr, base == "B0" or base.endswith("0"))
+        if s.bar_steps >= 288 or suffix == "FM" or group in cache.setdefault("inputs", {}):
+            continue
+        F = _inputs(s, fac, group, cache)
+        store = cache.setdefault("slopes", {}).setdefault(group, {})
+
+        def solve(b, F=F, store=store):
+            tr = np.flatnonzero(F["blk"] < b)
+            store[b] = _huber(F["X"][tr], F["x"][tr])
+
+        need = _min_past_bars(int(F["bar_steps"]))
+        jobs += [partial(solve, b) for b in _blocks(F["blk"]) if (F["blk"] < b).sum() >= need and (F["blk"] == b).any()]
+    run_all(jobs)
+
+
+@one_blas_thread()
 def ladder(
     s: MarketStream,
     cfg: EngineConfig | None = None,
     H: tuple[int, ...] = (),
     causal_return: bool | None = None,
     past_choice: bool = False,
+    beside: tuple[str, tuple[int, ...]] | None = None,
+    keep: dict | None = None,
 ) -> tuple[dict[str, str], dict[str, dict[str, float]], dict[str, dict[str, np.ndarray]]]:
     """Run the prequential MDL ladder over all configured members x zones.
 
     ``past_choice``: for returns, average all members, weighted by their score over all earlier days, so that no later bar
     takes part. Without it one member, the best over the whole table, serves all days.
+    ``beside``: one more member for returns and its horizons. It takes no part in the choice; its forecast comes back as
+    ``grids["beside"]``. ``keep``: an empty dict that gets the solved regressions and fits, for ``carry_over``.
     """
     cfg = cfg or EngineConfig()
     cr = cfg.causal_return_forecast if causal_return is None else bool(causal_return)
@@ -573,14 +669,26 @@ def ladder(
                 if fac == "r" and s.bar_steps < 288 and cfg.use_vol_surprise_mdl and np.isfinite(s.volume).any() and mem.startswith("B2C") and not mem.endswith("0"):
                     specs.append(f"{mem}+VS@{z}")
         keys = ("z", "nu", "mu", "sig") + (tuple(f"vh{int(h)}" for h in H) if fac == "r" else ())
-        found = {}
-        for z in zones:                 # zone by zone: members share regressions inside a zone only, so the store can be emptied
-            cache = {}
-            for sp in (x for x in specs if x.endswith(f"@{z}")):
-                m, F = fit_member(s, fac, sp, cfg, H=H if fac == "r" else (), cache=cache, causal_return=cr)
-                cl, cnt = code_length(m, F)
-                if cnt > 0 and math.isfinite(cl):
-                    found[sp] = (cl, {k: to_grid(m, F, k) for k in ("ll", *keys)})
+        # shared by all members: inputs, regressions and daily shapes
+        cache: dict = {"cr": cr, "tod": {z: s.with_zone(z).tod for z in zones}}
+        if keep is not None:
+            keep[fac] = cache
+
+        def score(sp, fac=fac, keys=keys, cache=cache):
+            m, F = fit_member(s, fac, sp, cfg, H=H if fac == "r" else (), cache=cache, causal_return=cr)
+            cl, cnt = code_length(m, F)
+            return (cl, {k: to_grid(m, F, k) for k in ("ll", *keys)}) if cnt > 0 and math.isfinite(cl) else None
+
+        if n_cores() > 1:
+            _prepare(s, fac, specs, cr, cache)
+        jobs = {sp: partial(score, sp) for sp in specs}
+        if fac == "r" and beside:
+            jobs["beside"] = partial(_beside, s, beside, cfg, cr, cache)
+        order = sorted(jobs, key=lambda sp: not sp.startswith("B2C")) if n_cores() > 1 else list(jobs)       # the slowest members first
+        done = dict(zip(order, run_all([jobs[sp] for sp in order])))
+        if "beside" in done:
+            grids["beside"] = done.pop("beside")
+        found = {sp: v for sp, v in done.items() if v is not None}
         cand = {sp: found[sp] for sp in specs if sp in found}
         if not cand:
             raise TooShort(f"the table is too short for a forecast: {int(np.isfinite(s.r).sum())} usable bars. Give at least a year of daily bars, or some months of shorter bars")

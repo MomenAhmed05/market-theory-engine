@@ -10,9 +10,13 @@ the same as for the other exact families, so one false-claim budget covers all o
 """
 from __future__ import annotations
 
+from threading import local
+
 import numpy as np
 import pandas as pd
 from numba import njit, prange
+
+from ..parallel import one_at_a_time
 
 FAMILIES = ("EXACT-DRIVE", "EXACT-SIGNED")
 DRIVE_WINDOWS = (1, 3, 12, 36, 72, 144, 288, 864, 2016)      # 5-minute bars; scaled to the bar size
@@ -27,7 +31,7 @@ def scaled(ws, bpd: int) -> tuple[int, ...]:
     return tuple(sorted({max(1, round(w * bpd / 288)) for w in ws}))
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _weighted_day(t, i, e, C, w, lag, bpd, d0, d1, S):
     """Sum of e * target over [t+lag, t+lag+w) per day of entry; trades longer than one day are booked day by day."""
     A = np.zeros((S, d1 - d0))
@@ -44,7 +48,7 @@ def _weighted_day(t, i, e, C, w, lag, bpd, d0, d1, S):
     return A
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _group_weighted(C, ok, e, n, w, lag):
     out = np.zeros(n)
     for t in range(n):
@@ -59,7 +63,7 @@ def _group_weighted(C, ok, e, n, w, lag):
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _by_phase(g, bpd, nd, period):
     """Sum per day and phase of a cycle."""
     out = np.zeros((nd, period))
@@ -68,6 +72,7 @@ def _by_phase(g, bpd, nd, period):
     return out
 
 
+@one_at_a_time
 @njit(parallel=True, cache=True)
 def _signed_events(v, lo, hi, ok, w, lag, block):
     """Entries at the first bar beyond either past-only level, one trade at a time, with the side of the move."""
@@ -193,14 +198,14 @@ class MoreMixin:
         n = P.nd * P.bpd
         d0 = self.warm if d0 is None else max(d0, self.warm)
         key = ("dm", target, nm, w, d0, d1)
-        if self._dm[0] != key:
+        if getattr(self._dm, "key", None) != key:
             g = _group_weighted(self.C(target), self.ok, self._drive(nm, w)[:n], n, int(w), int(self.lag))
             g[max(0, d1 * P.bpd - w - self.lag):] = 0.0
             g[: d0 * P.bpd] = 0.0
             if target == "FLOW" and P.bpd > 1:
                 g[d0 * P.bpd : d1 * P.bpd] = self._sharp(g, w, d0, d1).ravel()
-            self._dm = (key, g)
-        g = self._dm[1]
+            self._dm.key, self._dm.g = key, g
+        g = self._dm.g
         if period:
             return _by_phase(g, P.bpd, P.nd, int(period))
         ix, _ = self._day_sets(zone)
@@ -213,29 +218,29 @@ class MoreMixin:
         flat = ("UTC",) if P.bpd == 1 else tuple(cfg.cs_zones)
         few = tuple(z for z in flat if z != "LON") or flat         # London time is UTC for half of the year
 
-        def items():
-            for nm in self._drive_menu():
-                if target == "FLOW" and nm.startswith("FLOW"):
-                    continue                                     # buying goes on for a while in every market: a habit, not a finding
-                for w in ws:
-                    for zone in flat if nm == "none" else few:
-                        M = self._drive_matrix(target, nm, w, zone, 0, d1)
-                        nd = min(len(M), d1 + 1)
-                        fl = self._day_sets(zone)[1]
-                        if nm == "none":                             # plain clock rules of all days belong to EXACT-CLOCK
-                            fl = {k: v for k, v in fl.items() if k not in ("all", "Wkday") or P.bpd == 1 and k != "all"}
-                        elif P.bpd > 1:
-                            fl = {k: fl[k] for k in ("all", "Wkday", "TurnOfMonth", "ExpiryFriday")}
-                            if not (M[:nd][~fl["Wkday"][:nd]] != 0).any():          # closed on weekends: the same set twice
-                                fl.pop("Wkday")
-                        yield {"zone": zone, "w_post": int(w), "drive": nm}, M[:nd], [(k, v[:nd]) for k, v in fl.items()], nd
-                    if P.bpd >= 96 and not (target == "FLOW" and nm == "none"):      # plain flow cycles belong to EXACT-CYCLE
-                        for per in scaled(CYCLES, P.bpd):
-                            if per > w:
-                                yield ({"zone": "UTC", "w_post": int(w), "drive": nm, "period_bars": int(per)},
-                                       self._drive_matrix(target, nm, w, "UTC", per, d1)[:d1], [("all", np.ones(d1, bool))], d1)
+        # buying goes on for a while in every market: a habit, not a finding
+        names = [nm for nm in self._drive_menu() if not (target == "FLOW" and nm.startswith("FLOW"))]
 
-        return self._flip_block(items(), min(128, int(cfg.exact_flips)), self._loose(), "EXACT-DRIVE", target)
+        def items(nm):
+            for w in ws:
+                for zone in flat if nm == "none" else few:
+                    M = self._drive_matrix(target, nm, w, zone, 0, d1)
+                    nd = min(len(M), d1 + 1)
+                    fl = self._day_sets(zone)[1]
+                    if nm == "none":                             # plain clock rules of all days belong to EXACT-CLOCK
+                        fl = {k: v for k, v in fl.items() if k not in ("all", "Wkday") or P.bpd == 1 and k != "all"}
+                    elif P.bpd > 1:
+                        fl = {k: fl[k] for k in ("all", "Wkday", "TurnOfMonth", "ExpiryFriday")}
+                        if not (M[:nd][~fl["Wkday"][:nd]] != 0).any():          # closed on weekends: the same set twice
+                            fl.pop("Wkday")
+                    yield {"zone": zone, "w_post": int(w), "drive": nm}, M[:nd], [(k, v[:nd]) for k, v in fl.items()], nd
+                if P.bpd >= 96 and not (target == "FLOW" and nm == "none"):      # plain flow cycles belong to EXACT-CYCLE
+                    for per in scaled(CYCLES, P.bpd):
+                        if per > w:
+                            yield ({"zone": "UTC", "w_post": int(w), "drive": nm, "period_bars": int(per)},
+                                   self._drive_matrix(target, nm, w, "UTC", per, d1)[:d1], [("all", np.ones(d1, bool))], d1)
+
+        return self._flip_block([items(nm) for nm in names], min(128, int(cfg.exact_flips)), self._loose(), "EXACT-DRIVE", target)
 
     # -- extreme moves of either side, breaks ---------------------------------
     def _signed_menu(self) -> list[dict]:
@@ -328,12 +333,12 @@ class MoreMixin:
         p, w = c.prog, int(c.prog["w_post"])
         if c.family == "EXACT-DRIVE" and c.target == "FLOW" and self.P.bpd > 1:     # against the level of the same day
             n = self.P.nd * self.P.bpd
-            self._dm = (None, None)
+            self._dm = local()
             self._drive_matrix("FLOW", p["drive"], w, "UTC", 0, d1, d0)
-            g = self._dm[1]
+            g = self._dm.g
             k = np.unique(t[(t >= d0 * self.P.bpd) & (t < min(n, d1 * self.P.bpd))])
             out = c.sign * np.bincount(k // self.P.bpd - d0, g[k], minlength=d1 - d0)
-            self._dm = (None, None)
+            self._dm = local()
             return out
         return c.sign * _weighted_day(t, i, e, self.C(c.target), w, self.lag, self.P.bpd, d0, d1, self.P.S).sum(0)
 

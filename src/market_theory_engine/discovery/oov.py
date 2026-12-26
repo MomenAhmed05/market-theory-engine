@@ -88,19 +88,21 @@ def build_features(s: MarketStream, zr: np.ndarray, zf: np.ndarray | None = None
         X["lv1"] = _lag(lvr, 1)
 
     if s.oi_varies:
-        oi = np.log(np.maximum(pd.Series(s.oi).ffill().bfill().to_numpy(dtype=np.float64), 1e-9))
+        oi = np.log(np.maximum(pd.Series(s.oi).ffill().to_numpy(dtype=np.float64), 1e-9))
         for w in (1, 6, 24):
-            X[f"doi{w}"] = oi - _lag(oi, w)
+            d = oi - _lag(oi, w)
+            d[w:] = np.where(np.isfinite(d[w:]), d[w:], 0.0)          # before the first value no change is known
+            X[f"doi{w}"] = d
 
     close = np.asarray(s.close, dtype=np.float64)
     if np.isfinite(close).any():
         lp = np.log(np.maximum(close, 1e-12))
-        sd_r = pd.Series(np.nan_to_num(s.r / 1e4, nan=0.0)).pow(2).ewm(span=bpd, min_periods=max(4, bpd // 24)).mean().shift(1).bfill().pow(0.5).to_numpy()
+        sd_r = pd.Series(np.nan_to_num(s.r / 1e4, nan=0.0)).pow(2).ewm(span=bpd, min_periods=max(4, bpd // 24)).mean().shift(1).pow(0.5).to_numpy()
         sd_r = np.maximum(sd_r, 1e-9)
         for w in (bpd, 2 * bpd):
             ema = pd.Series(lp).ewm(span=w).mean().to_numpy()
             dev = lp - ema
-            sc = np.maximum(pd.Series(dev).rolling(10 * bpd, min_periods=bpd).std().bfill().to_numpy(), 1e-9)
+            sc = np.maximum(pd.Series(dev).rolling(10 * bpd, min_periods=bpd).std().to_numpy(), 1e-9)
             X[f"ema{w}"] = dev / sc
             X[f"dmax{w}"] = (lp - pd.Series(lp).rolling(w, min_periods=max(4, bpd // 24)).max().to_numpy()) / sd_r
             X[f"dmin{w}"] = (lp - pd.Series(lp).rolling(w, min_periods=max(4, bpd // 24)).min().to_numpy()) / sd_r

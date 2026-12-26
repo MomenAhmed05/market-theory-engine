@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from threadpoolctl import threadpool_limits
+from ..parallel import one_blas_thread
 
 from ..baseline import ladder as _ladder
 from ..config import EngineConfig
@@ -44,7 +44,7 @@ def level_panel(s: MarketStream, cfg: EngineConfig, level_only: bool = False) ->
             spec = base + "0@" + ("UTC" if s.bar_steps >= 288 else zone)
         elif s.bar_steps >= 288:
             spec = "B0@UTC"
-        with threadpool_limits(1, user_api="blas"):          # the same rounding for every number of threads
+        with one_blas_thread():          # the same rounding for every number of threads
             m, F = _ladder.fit_member(s, fac, spec, cfg, H=(), causal_return=True)
         grids[fac] = {k: _ladder.to_grid(m, F, k) for k in ("z", "nu", "mu", "sig")}
         if fac == "r" and s.bar_steps >= 288:

@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 import math
+from threading import local
 
 import numpy as np
 import pandas as pd
@@ -17,6 +19,7 @@ from numba import njit, prange
 from scipy.special import ndtri, stdtr
 
 from ..config import EngineConfig
+from ..parallel import one_at_a_time, run_all
 from ..stream import ZONES, MarketStream, to_epoch_sec
 from .exact_more import FAMILIES as MORE, MoreMixin
 
@@ -252,6 +255,7 @@ def state_value(P: Panel, name: str) -> np.ndarray:
     return v
 
 
+@one_at_a_time
 @njit(parallel=True, cache=True)
 def _past_quantiles(v, qs, bpd, past, every, min_n):
     T, S = v.shape
@@ -283,6 +287,7 @@ def past_quantiles(P: Panel, v: np.ndarray, qs, every: int = 5) -> np.ndarray:
     return _past_quantiles(v, np.asarray(qs, dtype=np.float64), P.bpd, past, every, min_n)
 
 
+@one_at_a_time
 @njit(parallel=True, cache=True)
 def _events(v, th, up, ok, w, lag, block, cv, cth, cup, use_c):
     """First bar beyond the past-only level, then wait until the holding time ends. One list per column."""
@@ -309,6 +314,7 @@ def _events(v, th, up, ok, w, lag, block, cv, cth, cup, use_c):
     return tt, nn
 
 
+@one_at_a_time
 @njit(parallel=True, cache=True)
 def _codes(v, lo, hi, block):
     """+1 / -1 / 0: the state is in its past-only outer third (high / low) or not."""
@@ -324,7 +330,7 @@ def _codes(v, lo, hi, block):
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _thin(t, i, c, want, w, last_t):
     """Keep hits whose second state has code ``want``; then one trade at a time."""
     a = np.empty(t.size, dtype=np.int64)
@@ -347,7 +353,7 @@ def _flat(tt: np.ndarray, nn: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return t.astype(np.int64), i.astype(np.int64)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _group_sum(C, ok, e, n, w, lag):
     """Sum of the target in [t+lag, t+lag+w), for every bar t; ``e`` = optional sign per bar."""
     out = np.zeros(n)
@@ -364,7 +370,7 @@ def _group_sum(C, ok, e, n, w, lag):
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _coin_day(t, i, C, w, lag, bpd, d0, d1, S):
     """Sum of the target over [t+lag, t+lag+w) per day. Windows that leave [d0, d1) are dropped.
     A trade longer than one day is booked day by day: booked on its entry day it would share days with later trades, and
@@ -468,7 +474,7 @@ class ExactScanner(MoreMixin):
         self._C: dict[str, np.ndarray] = {}
         self._G: dict[str, np.ndarray] = {}
         self.block = 5 * P.bpd
-        self._dm: tuple = (None, None)
+        self._dm = local()                     # the last matrix of each thread
         self.sv: dict[str, np.ndarray] = {}
         self.th: dict[str, np.ndarray] = {}
         daily = DAILY_MENU_LEVELS if P.bpd < 288 else ()
@@ -667,8 +673,12 @@ class ExactScanner(MoreMixin):
         U, act = _unit(D), (D != 0).sum(1)
         obs = _fair(U.sum(1), act)
         mx = np.full(B, -np.inf, dtype=np.float32)
-        for a in range(0, len(U), 2048):
-            np.maximum(mx, np.abs(_fair(U[a : a + 2048] @ Sg, act[a : a + 2048, None])).max(0), out=mx)
+
+        def top(a):
+            return np.abs(_fair(U[a : a + 2048] @ Sg, act[a : a + 2048, None])).max(0)
+
+        for x in run_all([partial(top, a) for a in range(0, len(U), 2048)]):
+            np.maximum(mx, x, out=mx)
         self.info["rules_tested"] += len(U)
         self.info["searches"] = self.info.get("searches", 0) + 1
         bar = float(np.quantile(mx, 1.0 - self._loose()))
@@ -677,8 +687,26 @@ class ExactScanner(MoreMixin):
         self.info["blocks"][f"EXACT-STATE/{target}"] = {"rules": len(menu), "proposed": len(out), "bar": round(bar, 3)}
         return out
 
-    def _flip_block(self, items, B, al, fam, target) -> list[_Rule]:
-        """items: (label dict, M (days, k), masks list[(name, day bool)]). Two passes: null maximum, then readout."""
+    def _flip_block(self, parts, B, al, fam, target) -> list[_Rule]:
+        """parts: independent lists of items (label dict, M (days, k), masks list[(name, day bool)], days). Two passes: null
+        maximum, then readout."""
+        done = run_all([partial(self._flip_part, items, B) for items in parts])
+        mx = np.max([d[0] for d in done], axis=0) if done else np.zeros(B, np.float32)
+        keep, tot = [k for d in done for k in d[1]], sum(d[2] for d in done)
+        self.info["rules_tested"] += tot
+        if not keep:
+            return []
+        self.info["searches"] = self.info.get("searches", 0) + 1
+        bar = float(np.quantile(mx, 1.0 - al))
+        out = []
+        for v, lab, nm, j in keep:
+            if abs(v) >= bar:
+                p = {**lab, "days": nm, "slot_bar": j} if fam in ("EXACT-CLOCK", "EXACT-DRIVE") else {**lab, "phase_bar": j}
+                out.append(_Rule(fam, p, target, float(np.sign(v)), abs(v), _p_max(mx, abs(v))))
+        self.info["blocks"][f"{fam}/{target}"] = {"rules": tot, "proposed": len(out), "bar": round(bar, 3)}
+        return out
+
+    def _flip_part(self, items, B):
         mx = np.zeros(B, np.float32)
         keep, tot = [], 0
         for lab, M, masks, nd in items:
@@ -705,18 +733,7 @@ class ExactScanner(MoreMixin):
                 tot += int(good.sum())
                 for j in np.argsort(-np.abs(to))[:6]:
                     keep.append((float(to[j]), lab, nm, int(j)))
-        self.info["rules_tested"] += tot
-        if not keep:
-            return []
-        self.info["searches"] = self.info.get("searches", 0) + 1
-        bar = float(np.quantile(mx, 1.0 - al))
-        out = []
-        for v, lab, nm, j in keep:
-            if abs(v) >= bar:
-                p = {**lab, "days": nm, "slot_bar": j} if fam in ("EXACT-CLOCK", "EXACT-DRIVE") else {**lab, "phase_bar": j}
-                out.append(_Rule(fam, p, target, float(np.sign(v)), abs(v), _p_max(mx, abs(v))))
-        self.info["blocks"][f"{fam}/{target}"] = {"rules": tot, "proposed": len(out), "bar": round(bar, 3)}
-        return out
+        return mx, keep, tot
 
     def _day_shape(self, w: int) -> np.ndarray:
         """Rival for clock tests on volatility and flow: the normal shape of a day. Smooth waves plus the three trading
@@ -788,31 +805,30 @@ class ExactScanner(MoreMixin):
         ws = tuple(sorted({max(1, round(w * P.bpd / 288)) for w in cfg.exact_clock_wposts}))
         trends = (0,) if target in ("VOL", "FLOW") else (0,) + tuple(sorted({max(1, round(w * P.bpd / 288)) for w in TREND_WINDOWS}))
 
-        def items():
-            for w in ws:
-                for T_ in trends:
-                    g = self._g(target, w, T_)
-                    g[max(0, n1 - w - self.lag):] = 0.0
-                    g[: self.warm * P.bpd] = 0.0
+        def items(w):
+            for T_ in trends:
+                g = self._g(target, w, T_)
+                g[max(0, n1 - w - self.lag):] = 0.0
+                g[: self.warm * P.bpd] = 0.0
+                if target in ("VOL", "FLOW"):
+                    g[self.warm * P.bpd : n1] = self._sharp(g, w, self.warm, self.cut).ravel()
+                for zone in cfg.cs_zones:
+                    ix, fl = self._calendar(zone)
+                    M = np.where(ix >= 0, g[np.maximum(ix, 0)], 0.0)
+                    nd = min(M.shape[0], self.cut + 1)
+                    M = M[:nd]
+                    lab, sets = {"zone": zone, "w_post": int(w), "trend_bars": int(T_)}, [(k, v[:nd]) for k, v in fl.items()]
                     if target in ("VOL", "FLOW"):
-                        g[self.warm * P.bpd : n1] = self._sharp(g, w, self.warm, self.cut).ravel()
-                    for zone in cfg.cs_zones:
-                        ix, fl = self._calendar(zone)
-                        M = np.where(ix >= 0, g[np.maximum(ix, 0)], 0.0)
-                        nd = min(M.shape[0], self.cut + 1)
-                        M = M[:nd]
-                        lab, sets = {"zone": zone, "w_post": int(w), "trend_bars": int(T_)}, [(k, v[:nd]) for k, v in fl.items()]
-                        if target in ("VOL", "FLOW"):
-                            yield lab, _against_same_slot(M, fl["Wkday"][:nd]), [q for q in sets if q[0] not in DAILY], nd
-                            sets = [q for q in sets if q[0] in DAILY]
-                        if target == "VOL" and 24 <= P.bpd < 96:   # bars too coarse to tell a daily event from the normal day
-                            continue
-                        if target == "VOL" and P.bpd >= 96:   # every market is busy around opens and closes: never a finding
-                            e = np.where(ix[:nd] >= 0, self._near_edge(w)[np.maximum(ix[:nd], 0)], False).mean(0) > 0.1
-                            M = np.where(e[None], 0.0, M)
-                        yield lab, M, sets, nd
+                        yield lab, _against_same_slot(M, fl["Wkday"][:nd]), [q for q in sets if q[0] not in DAILY], nd
+                        sets = [q for q in sets if q[0] in DAILY]
+                    if target == "VOL" and 24 <= P.bpd < 96:   # bars too coarse to tell a daily event from the normal day
+                        continue
+                    if target == "VOL" and P.bpd >= 96:   # every market is busy around opens and closes: never a finding
+                        e = np.where(ix[:nd] >= 0, self._near_edge(w)[np.maximum(ix[:nd], 0)], False).mean(0) > 0.1
+                        M = np.where(e[None], 0.0, M)
+                    yield lab, M, sets, nd
 
-        return self._flip_block(items(), int(cfg.exact_flips), self._loose(), "EXACT-CLOCK", target)
+        return self._flip_block([items(w) for w in ws], int(cfg.exact_flips), self._loose(), "EXACT-CLOCK", target)
 
     def search_cycles(self, target: str) -> list[_Rule]:
         P, cfg = self.P, self.cfg
@@ -822,22 +838,21 @@ class ExactScanner(MoreMixin):
         n1, nd = self.cut * P.bpd, self.cut
         day = np.arange(n1) // P.bpd
 
-        def items():
-            for w in CYCLE_WPOST:
-                g = self._g(target, w)[:n1].copy()
-                g[max(0, n1 - w - self.lag):] = 0.0
-                g[: self.warm * P.bpd] = 0.0
-                h = g.reshape(nd, P.bpd)
-                if target in ("VOL", "FLOW"):
-                    h = h - h.mean(1, keepdims=True)
-                h[self.warm:] -= h[self.warm:].mean(0, keepdims=True)      # the daily clock profile is not a cycle
-                h[: self.warm] = 0.0
-                g = h.ravel()
-                for per in PERIODS:
-                    M = np.bincount(day * per + np.arange(n1) % per, weights=g, minlength=nd * per).reshape(nd, per)
-                    yield {"period_bars": int(per), "w_post": int(w)}, M, [("all", np.ones(nd, bool))], nd
+        def items(w):
+            g = self._g(target, w)[:n1].copy()
+            g[max(0, n1 - w - self.lag):] = 0.0
+            g[: self.warm * P.bpd] = 0.0
+            h = g.reshape(nd, P.bpd)
+            if target in ("VOL", "FLOW"):
+                h = h - h.mean(1, keepdims=True)
+            h[self.warm:] -= h[self.warm:].mean(0, keepdims=True)      # the daily clock profile is not a cycle
+            h[: self.warm] = 0.0
+            g = h.ravel()
+            for per in PERIODS:
+                M = np.bincount(day * per + np.arange(n1) % per, weights=g, minlength=nd * per).reshape(nd, per)
+                yield {"period_bars": int(per), "w_post": int(w)}, M, [("all", np.ones(nd, bool))], nd
 
-        return self._flip_block(items(), min(200, int(cfg.exact_flips)), self._loose(), "EXACT-CYCLE", target)
+        return self._flip_block([items(w) for w in CYCLE_WPOST], min(200, int(cfg.exact_flips)), self._loose(), "EXACT-CYCLE", target)
 
     # -- candidate list -----------------------------------------------------
     def distinct(self, cands: list[_Rule]) -> list[_Rule]:
