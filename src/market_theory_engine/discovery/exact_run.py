@@ -90,8 +90,25 @@ def _day_boot(x: np.ndarray, d: np.ndarray, n_boot: int, seed: int) -> tuple[flo
     return float(lo), float(hi)
 
 
+def _day_t(x: np.ndarray, d: np.ndarray) -> tuple[float, float]:
+    """95% Student-t interval of the mean trade, clustered by whole day."""
+    from scipy import stats as _scipy_stats
+
+    _, ix = np.unique(d, return_inverse=True)
+    g, n = np.bincount(ix, x), np.bincount(ix)
+    D = int(g.size)
+    mu = float(g.sum() / max(float(n.sum()), 1.0))
+    if D < 2:
+        return mu, mu
+    res = g - mu * n
+    se = float(np.sqrt(np.sum(res * res) / (D * (D - 1))) / (n.sum() / D))
+    q = float(_scipy_stats.t.ppf(0.975, D - 1))
+    return float(mu - q * se), float(mu + q * se)
+
+
 def trade_items(P: exact.Panel, items: list[dict], cfg: EngineConfig, cost_bp: float, d0: int, n_boot: int = 10_000,
-                seed: int = 20261220) -> list[dict]:
+                seed: int = 20261220, *, cost_vec: np.ndarray | None = None,
+                gap_bp: np.ndarray | None = None, force_offset: int | None = None, interval: str = "bootstrap") -> list[dict]:
     """Profit per trade after cost, from day ``d0`` on.
 
     A rule is TRADEABLE only if the whole interval is above zero AND it still earns with a one-bar later entry.
@@ -105,24 +122,55 @@ def trade_items(P: exact.Panel, items: list[dict], cfg: EngineConfig, cost_bp: f
             out.append({"computable": False, "reason": f"targets {c.target.lower()}, not return", "verdict": None})
             continue
         t, i, e = sc.events_of(c)
-        w, lag = int(c.prog["w_post"]), int(c.prog.get("entry_lag", 0))
+        w = int(c.prog["w_post"])
+        lag = int(c.prog.get("entry_lag", 0)) + (int(force_offset) if force_offset is not None else 0)
         k = (t >= d0 * P.bpd) & (t + lag + 1 + w <= P.nd * P.bpd)
+        if gap_bp is not None:
+            k &= np.isfinite(gap_bp[np.minimum(t + lag, gap_bp.size - 1)])
+        if cost_vec is not None:
+            k &= np.isfinite(cost_vec[np.minimum(t + lag, cost_vec.size - 1)]) & np.isfinite(
+                cost_vec[np.minimum(t + lag + w - 1, cost_vec.size - 1)]
+            )
         t, i = t[k], i[k]
         sg = c.sign * (e[k] if e is not None else np.ones(t.size))
         rec = {"computable": True, "reason": None, "n_firings": int(t.size), "entry_lag": lag}
+        if gap_bp is not None:
+            rec["fill"] = "open"
+        if force_offset is not None:
+            rec["forced_offset"] = int(force_offset)
+        if cost_vec is not None:
+            rec["cost_bp_kind"] = "per_bar"
+        if interval != "bootstrap":
+            rec["interval_method"] = interval
         if not t.size:
             out.append({**rec, "gross_bp": None, "net_bp": None, "interval_bp": [None, None],
                         "gross_interval_bp": [None, None], "break_even_bp": None, "verdict": "UNDETERMINED"})
             continue
         day = t // P.bpd
-        cost = float(cost_bp)
-        g = sg * (C[t + lag + w, i] - C[t + lag, i])
-        late = sg * (C[t + lag + 1 + w, i] - C[t + lag + 1, i])
-        lo, hi = _day_boot(g - cost, day, n_boot, seed + j)
-        glo, ghi = _day_boot(g, day, n_boot, seed + j)
-        nl = float((late - cost).mean())
+        if cost_vec is not None:
+            cost = 0.5 * (cost_vec[t + lag] + cost_vec[t + lag + w - 1])
+        else:
+            cost = float(cost_bp)
+        gap0 = gap_bp[t + lag] if gap_bp is not None else 0.0
+        g = sg * (C[t + lag + w, i] - C[t + lag, i] - gap0)
+        if gap_bp is not None:
+            gap1 = gap_bp[t + lag + 1]
+            ok1 = np.isfinite(gap1)
+            late = sg[ok1] * (C[t[ok1] + lag + 1 + w, i[ok1]] - C[t[ok1] + lag + 1, i[ok1]] - gap1[ok1])
+            cost1 = cost[ok1] if isinstance(cost, np.ndarray) else cost
+            nl = float((late - cost1).mean()) if late.size else 0.0
+        else:
+            late = sg * (C[t + lag + 1 + w, i] - C[t + lag + 1, i])
+            nl = float((late - cost).mean())
+        if interval == "t":
+            lo, hi = _day_t(g - cost, day)
+            glo, ghi = _day_t(g, day)
+        else:
+            lo, hi = _day_boot(g - cost, day, n_boot, seed + j)
+            glo, ghi = _day_boot(g, day, n_boot, seed + j)
         v = "TRADEABLE" if lo > 0 and nl > 0 else ("NOT TRADEABLE" if hi < 0 else "UNDETERMINED")
+        extra_cost = {"cost_bp_min": float(np.min(cost)), "cost_bp_max": float(np.max(cost))} if cost_vec is not None else {}
         out.append({**rec, "gross_bp": float(g.mean()), "net_bp": float((g - cost).mean()), "interval_bp": [lo, hi],
                     "gross_interval_bp": [glo, ghi], "break_even_bp": float(g.mean()), "net_bp_one_bar_later": nl,
-                    "cost_bp_mean": cost, "n_days": int(np.unique(day).size), "verdict": v})
+                    "cost_bp_mean": float(np.mean(cost)), **extra_cost, "n_days": int(np.unique(day).size), "verdict": v})
     return out

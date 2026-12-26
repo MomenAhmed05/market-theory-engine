@@ -11,7 +11,7 @@ from .baseline import intraday as _intraday, ladder as _ladder
 from .config import DEFAULT_DAYS, DEFAULT_FAMILIES, EngineConfig, MIN_DAYS, _Default
 from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 __all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
 # Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly
@@ -303,7 +303,7 @@ def scan_panel(
     already_standardized: bool = True,
     min_history_days: int = 20,
     z_clip: float | None = 6.0,
-    threshold_bits: float = 0.0,
+    threshold_bits: float | None = None,
     min_unwind_minus_shock: float = 0.0,
     reversion_filter: bool = False,
     reversion_threshold: float = 1.35,

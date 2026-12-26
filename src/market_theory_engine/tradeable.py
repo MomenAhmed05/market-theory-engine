@@ -567,7 +567,21 @@ def _open_prices_array(data, frame_ts: pd.DatetimeIndex, open_prices=None) -> np
     return s.reindex(frame_ts).to_numpy(dtype=float)
 
 
-def _tradeable_exact(data, result, cost: float, days, holdout_from) -> list[dict]:
+def _align_to_panel(ts_frame: pd.DatetimeIndex | None, arr: np.ndarray | None, ts_panel_sec: np.ndarray) -> np.ndarray | None:
+    if arr is None or ts_frame is None:
+        return None
+    fsec = np.asarray(ts_frame.as_unit("s").asi8, dtype=np.int64)
+    pos = np.searchsorted(fsec, ts_panel_sec)
+    hit = (pos < fsec.size) & (fsec[np.minimum(pos, fsec.size - 1)] == ts_panel_sec)
+    out = np.full(ts_panel_sec.size, np.nan, dtype=float)
+    out[hit] = arr[pos[hit]]
+    return out
+
+
+def _tradeable_exact(
+    data, result, cost: float, days, holdout_from,
+    *, cost_vec=None, gap_bp=None, force_offset=None, interval: str = "bootstrap", frame_ts=None,
+) -> list[dict]:
     """Exact rules: profit per trade after cost. Whole days are resampled for the interval."""
     from .config import EngineConfig
     from .discovery import exact_run
@@ -592,10 +606,15 @@ def _tradeable_exact(data, result, cost: float, days, holdout_from) -> list[dict
     d0 = int(np.searchsorted(np.asarray(P.ts_sec[:: P.bpd]), int(start.timestamp())))
     if d0 >= P.nd:
         raise ValueError(f"holdout_from ({start.isoformat()}) is after the last bar in data: no holdout bars to score")
+    cv = _align_to_panel(frame_ts, cost_vec, np.asarray(P.ts_sec, dtype=np.int64))
+    gp = _align_to_panel(frame_ts, gap_bp, np.asarray(P.ts_sec, dtype=np.int64))
+    assumption = COST_ASSUMPTION_PER_BAR if cv is not None else "round-trip cost of one trade"
     out = []
-    for it, x in zip(items, exact_run.trade_items(P, items, cfg, cost, d0)):
-        rec = _base_record(it, cost, result, "round-trip cost of one trade")
+    for it, x in zip(items, exact_run.trade_items(P, items, cfg, cost, d0, cost_vec=cv, gap_bp=gp, force_offset=force_offset, interval=interval)):
+        rec = _base_record(it, cost, result, assumption)
         rec.update({"program": _jsonable(it.get("program")), **_jsonable(x), "bootstrap_resamples": BOOT_N, "bootstrap_seed": BOOT_SEED})
+        if cv is not None and rec.get("cost_bp_mean") is not None:
+            rec["cost_bp"] = float(rec["cost_bp_mean"])
         if hold is None and rec["computable"]:
             rec["same_window"] = {k: rec.pop(k) for k in _SAME_WINDOW_KEYS if k in rec}
             rec["verdict"], rec["reason"] = "NOT ASSESSED", NO_HOLDOUT_REASON
@@ -733,7 +752,10 @@ def tradeable(
             out.append(rec)
             continue
         if str(item.get("family", "")).startswith("EXACT-"):
-            r1 = _tradeable_exact(frame, {**result, "accepted": [item]}, float(cost), days, holdout_from)[0]
+            r1 = _tradeable_exact(
+                frame, {**result, "accepted": [item]}, float(cost), days, holdout_from,
+                cost_vec=cost_vec, gap_bp=gap_bp, force_offset=force_offset, interval=interval, frame_ts=ts,
+            )[0]
             out.append(r1)
             continue
         try:

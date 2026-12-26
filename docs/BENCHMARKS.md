@@ -35,7 +35,7 @@ The GARCH-t and HAR rivals in the 1.3.0 benchmarks were set up too weakly. Three
 | Daily F | 27 of 65 | 11 of 65 |
 | US hourly mean lead over GARCH-t | +1.39 | +0.13 |
 | US hourly event bars E, engine | 70 of 395 | 156 of 395 |
-| Scheduled releases, GARCH + events CRPS | 12.02 bp | 11.55 bp |
+| Scheduled releases, GARCH + events CRPS | 12.02 bp | 11.61 bp |
 | Synthetic worlds, lead over GARCH-t | +0.0157 | +0.0081 |
 
 ---
@@ -90,7 +90,7 @@ The GARCH-t and HAR rivals in the 1.3.0 benchmarks were set up too weakly. Three
 - **vs LSTM:** proven ahead on **40 of 40** stocks, +0.25 bits per bar; best D in **434 of 435** stock-years, best E in 366 of 402, best F in 376 of 435 (39 of 40 full stocks; v1.3: 40).
 - **vs TCN:** proven ahead on **40 of 40** stocks, +0.25; best D in **435 of 435**, best E in 363 of 402, best F in 376 of 435 (39 of 40 full stocks; v1.3: 40).
 - **vs TimesFM 2.5 (zero-shot):** proven ahead on **10 of 10**, +0.24; best E 10 of 10, best F 9 of 10.
-- **vs Kronos-base:** proven ahead on **40 of 40**, +0.27 bits per bar with the best settings that we found for it on 2005 (80 past bars, no volume, full sampling, Student-t density, wider by 1.37). With its default sampling the lead is +0.63. After more training on these 40 stocks with data up to 2005 (300 steps, recipe of its authors) the lead is +0.15, proven on 35 of 40. **For the volatility of the next 7 hours it is as good as the engine:** QLIKE 0.734 against 0.736, each proven better on 3 stocks. After the extra training Kronos is better there: 0.729, proven better on 10 stocks and worse on 3. Its training data probably includes these years, which helps it; the engine was developed with these stocks in view, which helps the engine.
+- **vs Kronos-base:** proven ahead on **40 of 40**, +0.27 bits per bar with the best settings that we found for it on 2005 (80 past bars, no volume, full sampling, Student-t density, wider by 1.37). With its default sampling the lead is +0.63. After more training on these 40 stocks with data up to 2005 (300 steps, recipe of its authors) the lead is +0.15, proven on 35 of 40. **For the volatility of the next 7 hours it is as good as the engine:** mean QLIKE 0.744 against 0.714 for the engine, median 0.350 against 0.349; the engine is proven better on 4 stocks and worse on 3. After the extra training Kronos is better on most stocks there: median 0.292 (mean 0.744), proven better on 10 stocks and worse on 2. (Up to 1.4.1 these numbers were one hour off; the conclusion is the same.) Its training data probably includes these years, which helps it; the engine was developed with these stocks in view, which helps the engine.
 - **vs classical rivals (39 stocks):** best D in **424 of 427** stock-years (v1.3: 386); proven ahead on **39 of 39** stocks against each of GARCH-t (+0.16), HAR (+0.20), LightGBM (+0.09) and XGBoost (+0.16). Best F in 284 of 427 (v1.3: 235).
 - **Losses:** on event bars `E` the engine is best in 203 of 395 stock-years (GARCH-t 70, XGBoost 81). GARCH-t has the better volatility forecast on 7 of 39 full stocks. The mean QLIKE is 3.54, in v1.3 it was 1.85: one false price of JNJ in March 2010 decides this mean. On this mean the LSTM (3.32) and the TCN (3.15) are also better than v1.4 (3.48 on the same 40 stocks); v1.3 had 1.84. In 71 of 80 pairs of stock and horizon the new model has the lower loss.
 
@@ -155,11 +155,14 @@ Lead of the engine in thousandths of a bit per day. Bold: proven (95% interval a
 | Method | CRPS (bp, lower is better) | 90% interval coverage (target 90%) |
 |--------|---------------------------:|-----------------------------------:|
 | **Engine (adaptive conformal)** | **11.69** | **88.4%** |
-| GARCH + events | 11.55 | 80.3% |
+| GARCH + events | 11.61 | 77.8% |
+| GARCH + events, with the interval recipe of this test | 11.73 | **89.8%** |
 | LightGBM quantile | 13.01 | 84.2% |
 | Event climatology | 13.16 | 94.0% |
 
-The engine has the best 90% interval and is level with GARCH + events on CRPS (`+0.15 bp [-0.19, +0.56]`, so GARCH + events is slightly lower but not with proof). It is ahead of the other rivals (`-1.31 bp [-2.00, -0.62]` vs LightGBM, `-1.46 bp [-2.35, -0.66]` vs climatology).
+**Correction in 1.4.2.** (1) Up to 1.4.1 this table said 11.55 and 80.3% for GARCH + events. Our repaired rival had impossible negative variances for EURUSD and GBPUSD. (2) The good interval comes from a recipe in the test script: a factor from past events, past quantiles, and a width that adapts. `forecast()` does not have this recipe, and GARCH with the same recipe is as good (`-0.03 bp [-0.12, +0.08]`). So this card shows no lead of the engine.
+
+The engine is level with GARCH + events on CRPS (`+0.10 bp [-0.22, +0.47]`). It is ahead of the other rivals (`-1.31 bp [-2.00, -0.62]` vs LightGBM, `-1.46 bp [-2.35, -0.66]` vs climatology).
 
 ---
 
@@ -216,6 +219,8 @@ Pooled lead across all 128 worlds (95% CI): `+0.0115 [+0.0098, +0.0133]` vs Ligh
 | Claims that match nothing | 44 of 262 | 24 of 136 |
 | Empty worlds with a claim | 0 of 40 | 0 of 40 |
 
+The numbers are from 1.4.0. The search of 1.4.2 ran on the same 160 worlds again and makes the same claims in every one of them. That is a check that nothing got worse, not a second proof, because the worlds are known now.
+
 Difference: +18 patterns (95% interval 11 to 26); 18 found only by v1.4 and 0 only by v1.3. The rule for a pass was: more finds with proof, no kind worse, and at most 3 false worlds in a noise test of 1,000 worlds (the test of that day had 3). **v1.4 passed.** A later noise test had 6, a cause was found and repaired, and the final one has 0 (section 6). The kinds of patterns are known to the engine; section 9 has kinds that it does not know. Limits: every hidden pattern was strong enough to be visible to somebody who knows the exact rule, and the worlds come from our own world maker. Real patterns can be weaker. The exam was run before the repair of the round price levels; on its 30 state patterns and 40 empty worlds the repaired engine gives the same rules.
 
 **Practice worlds.** 72 two-year synthetic worlds: 66 planted patterns and 8 empty control worlds. Rivals: LASSO (BIC) and Event Study (BH `q = 1e-12`).
@@ -240,7 +245,7 @@ Difference: +18 patterns (95% interval 11 to 26); 18 found only by v1.4 and 0 on
 
 ## 8. Calibrated synthetic market generator (card 09)
 
-`MTEGenV3` evaluated on 20 hourly equity tickers × 3 random seeds against five generative baselines: TimeGAN (OHLCV LSTM), RTS-GAN, GARCH-t Monte Carlo, GJR-skew-t, and EGARCH-t. Scored on a 6-metric composite rank (lower is better: discriminator accuracy error, predictive MAE, excess kurtosis error, Hill tail-index error, ACF error, leverage error).
+`MTEGenV3` evaluated on 20 hourly equity tickers × 3 random seeds against five generative baselines: TimeGAN (OHLCV LSTM), RTS-GAN, GARCH-t Monte Carlo, GJR-skew-t, and EGARCH-t. Scored on the mean rank over 8 measures (lower is better: discriminator accuracy error, discriminator AUC error, predictive MAE, loss of a model trained on synthetic and tested on real data, excess kurtosis error, Hill tail-index error, ACF error, leverage error). Up to 1.4.1 this page said 6 measures; the numbers were always for 8.
 
 | Generator | Composite rank (lower = better) | Discriminator error | Kurtosis error | Hill tail error | Leverage error | TSTR loss |
 |-----------|--------------------------------:|--------------------:|---------------:|----------------:|---------------:|----------:|
@@ -269,6 +274,7 @@ Same as v1.3: a 4-head LightGBM proposes, rules are distilled from it, and an in
 | LightGBM | 70 / 117 (59.8%) | 3 / 73 (4.1%) | 7 / 30 (23.3%) | 3 / 12 (25.0%) | 383 / 500 (76.6%) | 241 / 241 (100%) |
 | Event study | 8 / 117 (6.8%) | 124 / 132 | 30 / 30 (100%) | 12 / 12 (100%) | 500 / 500 (100%) | 241 / 241 (100%) |
 
+- **The test ran the `--oov` search alone.** `mte scan --oov` also asks the default questions, so its false claims can be a little more than 3.0%.
 - **`--oov` failed its written check.** The rules were: at least 40% found (44%, met), at most 15% wrong (0%, met), and few false claims. The last one asked for at most 2 of the 12 real-crypto controls, and there were 3.
 - **Synthetic controls:** 0 of 24 worlds without any structure and 3 of 6 worlds with a smooth dependence. LightGBM has 7 of all 30. Before version 1.4 this page showed only the 0 of 24.
 - **The rivals ran on an earlier set of the same kinds** (117 patterns, 30 + 12 controls, 500 other noise worlds). The engine ran on a new set, so the numbers are not from the same worlds.
@@ -300,7 +306,9 @@ Same as v1.3: a 4-head LightGBM proposes, rules are distilled from it, and an in
 
 | Method | Null FA (test) | Power (`0.2`) | Power (`0.3`) | Misspec (`0.2`) | Shock FA | Repricing FA | Online `0.3` (delay) |
 |--------|---------------:|--------------:|--------------:|----------------:|---------:|-------------:|---------------------:|
-| **`scan_panel(reversion_filter=True)`, 1.4.1** | **1.3%** | 0.32 | 0.74 | 0.36 | **0.00** | **0.08** | **0.79 (18h)** |
+| **`scan_panel(reversion_filter=True)`, 1.4.2, all defaults** | **0.0%** | 0.25 | 0.73 | 0.30 | **0.00** | **0.09** | **0.78 (18h)** |
+| The same, 1.4.1 | 0.0% | 0.24 | 0.72 | 0.30 | 0.00 | 0.08 | n/a |
+| 1.4.1, threshold set on empty panels | 1.3% | 0.32 | 0.74 | 0.36 | **0.00** | **0.08** | **0.79 (18h)** |
 | The same in 1.3 and 1.4.0, as published | 2.3% | 0.38 | 0.74 | 0.41 | 0.01 | 0.08 | 0.81 (18h) |
 | The score of 1.3 and 1.4.0 at matched 19% repricing FA (`T=0.25`) | **2.0%** | **0.42** | **0.84** | **0.51** | **0.00** | 0.19 | n/a |
 | `scan_panel(reversion_filter=False)` (unwind only) | 2.7% | 0.61 | 0.93 | 0.81 | 0.02 | 0.99 | 0.93 (6h) |
@@ -310,7 +318,7 @@ Same as v1.3: a 4-head LightGBM proposes, rules are distilled from it, and an in
 | Khandani-Lo | 1.0% | 0.07 | 0.60 | 0.52 | 0.01 | 0.77 | 0.60 (12h) |
 | CUSUM | 0.3% | 0.01 | 0.23 | 0.20 | 0.24 | 0.42 | 0.23 (18h) |
 
-**Correction in 1.4.1.** The 8% above came from our benchmark script, which judged only the best window. The option itself did not do that: when the best window was rejected, it went on to weaker parts of the same push. On 4,000 new panels it called 50.5% of ordinary price changes a seller. On panels where each market was centred on the whole file it was 71%. Version 1.4.1 judges the best window once, centres each market on the hours before the push, and weighs many possible courses of the price.
+**Correction in 1.4.1.** The 8% that this page showed for 1.3 and 1.4.0 came from our benchmark script, which judged only the best window. The option itself did not do that: when the best window was rejected, it went on to weaker parts of the same push. On 4,000 new panels it called 50.5% of ordinary price changes a seller. On panels where each market was centred on the whole file it was 71%. Version 1.4.1 judges the best window once, centres each market on the hours before the push, and weighs many possible courses of the price.
 
 **New test on panels that were not used before** (rules written first). It is the third one: the first version passed on false calls but lost too many sellers, the second gave 8.3% in one of two ways of calling it, and the limit was 8.0%. The row for 50 to 1,000 names comes from the second test, scored with the final setting.
 
@@ -322,9 +330,23 @@ Same as v1.3: a 4-head LightGBM proposes, rules are distilled from it, and an in
 | Weaker seller found (`0.2`) | 37.9% | 18.8% |
 | Seller of another form found (`0.2`) | 65.2% | 31.3% |
 
-Version 1.4.0 finds more, but it also calls half of the ordinary price changes a seller. Against the old score with only the first fault repaired, on the same panels: news 7.3% (old score 10.0%), strong sellers 73.0% (73.8%), weaker sellers 18.8% (28.3%), sellers of another form 31.3% (37.8%). So the new version is clearly weaker on small sellers and on sellers of another form. That is the price of fewer false calls.
+Version 1.4.0 finds more, but it also calls half of the ordinary price changes a seller. Against the old score with only the first fault repaired, on the same panels: news 7.3% (old score 10.0%), strong sellers 73.0% (73.8%), weaker sellers 18.8% (28.3%), sellers of another form 31.3% (37.8%). So 1.4.1 is clearly weaker on small sellers and on sellers of another form. That is the price of fewer false calls.
 
-Chi-square and LSTM find more sellers (0.56 against 0.32 at strength 0.2) and find them faster (6 against 18 hours), but they call a seller on every ordinary price change. The panels come from the same kind of model that the detector uses, which is the best case for it. No real forced sale was used.
+**Change in 1.4.2: weaker sellers.** Before, a push had to be clear by itself. Now a faint push is enough, if the price then comes back more clearly: each missing bit of evidence for the push asks for one more bit for the return. Test on new panels, rules written first, both versions on the same files:
+
+| `reversion_filter=True`, all defaults | Files | 1.4.1 | 1.4.2 |
+|---|---:|---:|---:|
+| Ordinary price changes called a seller, 300 names, four strengths | 4,000 | 4.0% | 4.2% (worst strength 6.3%) |
+| The same, 50 to 1,000 names | 24,000 | 2.9% | 3.1% (worst group **9.0%**, 50 names, strongest news) |
+| Weaker seller found (`0.2`), 300 names, test panels | 1,000 | 24.0% | **28.3%** |
+| Weaker seller found (`0.2`), 50 / 100 / 150 names | 1,200 each | 4.4 / 19.8 / 33.8% | **9.9 / 29.7 / 42.9%** |
+| Weaker seller found (`0.2`), 300 / 1,000 names | 1,200 each | 55.9 / 79.8% | **59.8 / 80.8%** |
+| Strong seller found (`0.3`), 300 names, test panels | 1,000 | 68.9% | 70.9% |
+| Empty panels with a claim | 8,000 | 0.00% | 0.04% |
+
+**This test missed its written rule.** The rule allowed at most 8.0% in every group. With 50 names and the strongest news it is 9.0% (108 of 1,200); 1.4.1 has 8.6% there (103). We publish the change because it finds more weak sellers in every group and loses no seller that 1.4.1 finds. It was the fourth test of this detector. **More names help most:** a weak seller is found in 10% of panels with 50 names and in 81% with 1,000.
+
+Chi-square and LSTM find more sellers (0.56 against 0.25 at strength 0.2) and find them faster (6 against 18 hours), but they call a seller on every ordinary price change. The panels come from the same kind of model that the detector uses, which is the best case for it. No real forced sale was used.
 
 ---
 
@@ -341,7 +363,9 @@ Three independent fresh-seed sets of two-year synthetic worlds (24 break worlds 
 | PELT, all three sets | 16 / 72 (22.2%) | 5 / 36 | 11 / 36 | 2 / 36 (5.6%) |
 | BOCPD, all three sets | 0 / 72 (0.0%) | 0 / 36 | 0 / 36 | 1 / 36 (2.8%) |
 
-**The rivals are new and stronger than before.** Up to v1.3 this table said 0 of 23 for both. That was wrong: BOCPD could never report a switch in our code, PELT was read at the wrong place, and both ran on another set. Now both get the same worlds and the same cleaned data as the engine, and their settings were chosen on 36 other worlds before the test. The engine finds more switches than PELT (37 against 16, p = 0.0005), mainly starts. PELT has fewer false alarms (2 against 5 of 36; this difference can be chance).
+The engine ran with `segment_selective=True` (`mte date --segment-selective`), which is not the default.
+
+**The rivals are new and stronger than before.** Up to v1.3 this table said 0 of 23 for both. That was wrong: BOCPD could never report a switch in our code, PELT was read at the wrong place, and both ran on another set. Now both get the same worlds and the same cleaned data as the engine, and their settings were chosen on 36 other worlds before the test. The engine finds more switches than PELT (37 against 16, p = 0.0005), mainly starts. PELT has fewer false alarms (2 against 5 of 36; this difference can be chance). A later check gave PELT also the average of every 5-minute bar of the day: 14 of 72, not better. BOCPD with six new inputs found at most 4 of 72.
 
 The engine part is the same as in v1.3. A stop is harder to date than a start: **set 3 missed its written rule**, which asked for at least 4 of 12 stops (3 found). Sets 1 and 2 passed.
 

@@ -30,13 +30,13 @@ Discovery:
 - Dating: one market 37/72 within 10 days (PELT 16/72, BOCPD 0/72), 5/36 false alarms (PELT 2/36).
 - Unknown patterns (--oov): 51/116, 0/51 wrong; failed its written check (3 of 12 real-crypto controls, allowed 2); LightGBM 70/117 but claims in 383/500 noise worlds.
 - Known releases: US employment 4/5 markets without a calendar, FOMC 4/5 with one, retail sales 0/5.
-- Hidden forced seller (1,200 panels): 8% false calls on ordinary price changes, power 0.74; chi-square and LSTM 100% false calls, but more power (0.93) and faster (6 against 18 hours).
+- Hidden forced seller (1,200 panels): 9% false calls on ordinary price changes (4% in a larger test with four strengths), power 0.73; chi-square and LSTM 100% false calls, but more power (0.93) and faster (6 against 18 hours).
 Forecasting (new models at all bar sizes; GARCH-t and HAR rivals repaired since the 1.3.0 benchmarks):
 - 5-minute bars, 15 markets, 72 market-years: density best in 72/72, volatility 68/72, event bars 27/72 (LightGBM 44).
 - 15 minutes 72/72, 60 minutes 72/72 (1.3 67), 240 minutes 65/67 (1.3 56); lead proven on 15 of 15 markets at each size (1.3 at 240 minutes: 7).
 - Daily bars, new model: best in 33/57 market-years (1.3 10), proven on 7 of 14 markets; better than 1.3 on 118 of 124 other markets; behind LightGBM on government bonds.
 - Hourly US stocks: proven ahead of Kronos, LSTM and TCN on 40/40, of TimesFM on 10/10, of GARCH-t, HAR, LightGBM and XGBoost on 39/39; best in 424/427 stock-years (1.3 386); event bars 203/395.
-- After scheduled releases: CRPS 11.69 bp, level with GARCH + events (11.55); 90% interval covers 88.4%.
+- After scheduled releases: CRPS 11.69 bp, level with GARCH + events (11.61); 90% interval covers 88.4%. The interval recipe is part of the test script, not of forecast(); GARCH with the same recipe is level (11.73, 89.8%).
 - Synthetic worlds (128): first in 4/4 regimes. Generator: first of 6 models, rank 2.42, but a block bootstrap is better and the test stocks were used before; one-step prediction trails GARCH-t.
 - Value at risk (1% limit, strict test): passes on 0 of 15 markets at 5 and 15 minutes, 3 at 60, 10 at 240; GARCH-t: 1, 1, 4 and 8.
 Meaning of a pass: unlikely to be chance in that window and held on the unseen last third; research software, not investment advice."""

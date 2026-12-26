@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.4.1-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.4.2-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Find the market patterns that survive a fair test. Date when they start or stop. Every loss published.**
 
@@ -49,14 +49,14 @@ Benchmark results are run by the author on pre-specified rules; [check the engin
 | 4 | Bars of 15, 60 and 240 minutes | best in **72 / 72**, **72 / 72** and **65 / 67**, proven on 15 of 15 markets each | v1.3 at 60 minutes 67 / 72, at 240 minutes 56 / 67 and proven on 7 of 15 | **win** |
 | 4 | Bars of 1 day | best in **33 / 57** (v1.3 10); proven on 7 of 14 markets | GARCH-t 11, HAR 7, LightGBM 6 | **mixed** |
 | 14 | Daily forecasts on 139 markets | ahead of v1.3 on **118 of 124** markets, ahead of EWMA-t, GARCH-t and GJR-t | LightGBM level, and ahead on government bonds | **mixed** |
-| 5 | Return path after scheduled releases (284 events) | CRPS 11.69 bp, 90% interval covers **88.4%** | GARCH + events 11.55 bp (80.3%), LightGBM 13.01 (84.2%) | **on par** (same as v1.3) |
+| 5 | Return path after scheduled releases (284 events) | CRPS 11.69 bp, 90% interval covers **88.4%** | GARCH + events 11.61 bp (77.8%), and with the same interval recipe 11.73 bp (89.8%); LightGBM 13.01 (84.2%) | **on par** (test recipe, not part of `forecast()`) |
 | 6 | Fresh synthetic worlds (128 worlds, 4 regimes) | first in **4 / 4** regimes | LightGBM, GARCH-t | **win** |
 | 7 | False claims on noise | default **0 / 1,000**; all new questions **0 / 1,000** (at most 0.37% with 95% confidence) | LightGBM 383 / 500; Event Study and LASSO 100% | **win** |
 | 8 | Hidden patterns in one market (closed exam, 120 patterns) | **73 / 120**; 44 of 262 claims match nothing | v1.3 55 / 120 (24 of 136); practice worlds: v1.4 27 / 66, v1.3 18, LASSO 7, Event Study 6 | **win** |
 | 9 | Synthetic market generator | composite rank **2.42**, first of 6 models; a plain block bootstrap is better (2.10 against 3.13 in a table of 7) | GARCH-t 2.83, GJR 2.99, EGARCH 3.52, RTS-GAN 4.33, TimeGAN 4.91 | **mixed** (same as v1.3; not a fresh test) |
 | 10 | Patterns outside the vocabulary (opt-in `--oov`) | **51 / 116**, 0 of 51 wrong, 3.0% on noise | LightGBM 70 / 117, but 77% on noise | **mixed** (same as v1.3) |
 | 11 | Known scheduled releases (5 macro markets) | employment **4 / 5** without a calendar, FOMC **4 / 5** with one, retail sales **0 / 5** | Event Study with calendar: 4, 4, 2 of 5 | **mixed** (same as v1.3) |
-| 12 | Hidden forced seller (1,200 panels) | **8%** false calls on ordinary price changes, power 0.74, delay 18 hours | chi-square and LSTM: power 0.93, delay 6 hours, but false calls 100% | **mixed** (repaired in 1.4.1; more exact, but slower and finds less) |
+| 12 | Hidden forced seller (1,200 panels) | **9%** false calls on ordinary price changes, power 0.73, delay 18 hours | chi-square and LSTM: power 0.93, delay 6 hours, but false calls 100% | **mixed** (finds more weak sellers since 1.4.2; more exact, but slower and finds less) |
 | 13 | Dating a start or stop | **37 / 72** within 10 days, 5 false alarms in 36 worlds | PELT 16 / 72 with 2 false alarms, BOCPD 0 / 72 | **win** (same as v1.3) |
 
 Full tables, confidence intervals, and limits: [`docs/BENCHMARKS.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md).
@@ -114,7 +114,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # market-theory-engine 1.4.1
+mte --version    # market-theory-engine 1.4.2
 ```
 
 ## Quick start
@@ -133,7 +133,7 @@ mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 The report is short (made-up market with a rise at 09:00 UTC):
 
 ```text
-mte 1.4.1 check | five
+mte 1.4.2 check | five
 
 data       2025-01-01 .. 2025-03-06 23:55, 18,720 5-minute bars
 test       search to 2025-02-13 08:00, confirm on the unseen rest
@@ -163,6 +163,8 @@ import market_theory_engine as mte
 # 1. Past-only Student-t density & multi-step variance forecast
 fc = mte.forecast("bars.parquet", horizons=(12, 288))
 print(fc.head())  # ts, mu_bp, sigma_bp, dof, var_bp2, var_12_bp2, var_288_bp2
+# mu_bp, sigma_bp, dof and var_bp2 of a row are for the bar of that row, made before it starts.
+# var_12_bp2 of a row is made at the close of that bar and covers the 12 bars after it.
 
 # 2. Discover mechanisms in the most recent 730 days (daily bars: all history)
 findings = mte.scan("bars.parquet")      # exact=True adds the new questions of 1.4
@@ -172,7 +174,7 @@ for item in findings["accepted"]:
 # 3. Date when a mechanism started, stopped, or burst (segment-selective optional)
 breaks = mte.date("bars.parquet", findings=findings, segment_selective=True)
 
-# 4. Detect a hidden multi-day forced seller in a cross-sectional return panel
+# 4. Detect a hidden multi-day forced seller in a cross-sectional return panel (more names help most: 300 or more)
 panel_res = mte.scan_panel(panel_returns, max_days=4, hours_per_day=6, reversion_filter=True)
 
 # 5. Test each pattern after costs, only on days that the scan did not use
@@ -255,7 +257,7 @@ flowchart TD
    - `PERIODIC`: non-diurnal cycles from 1 to 48 hours (without cycles that meet 12 times of day or fewer).
    - `STATE-X`: past-only state thresholds (trailing returns, 1-day highs/lows, flow EMAs, round levels, volatility regimes, lagged shocks) screened with HAC variance and flow/volatility rivals.
    - `DATED`: return location **or volatility (`VOL`)** on `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` event flags.
-   - **Exact search** (`exact=True`, `mte scan --exact`; always on from bars of one hour): clock times and calendar days crossed with an earlier move, extreme moves and first breaks, and positions in proportion to an earlier move. It has its own test, which turns the sign of whole days, and its own budget for false claims (0.001).
+   - **Exact search** (`exact=True`, `mte scan --exact`; always on from bars of one hour): clock times and calendar days crossed with an earlier move, extreme moves and first breaks. It has its own test, which turns the sign of whole days, and its own budget for false claims (0.001).
 4. **Sequential null calibration.** Every family re-runs its full search on shifted or rotated copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for confirmation) at `alpha = 0.01` split across families, with exact fallback when tail fits are heavy-tailed.
 5. **Two-stage confirmation & deduplication.** Candidates found on the first two thirds are re-tested on the unseen last third and kept only if their gain is positive, their confirmation null passes, and their gain stays positive in **both halves** of the last third. Programs overlapping by more than 50% of episodes are deduplicated.
 6. **Self-calibrating out-of-vocabulary family (`scan(..., oov=True)`).** Opt-in 4-head LightGBM proposer on residualized features, distilled into multi-block threshold rules and tested on the unseen last third with an in-sample shift null, requiring **zero external reference pool and zero abstention**.

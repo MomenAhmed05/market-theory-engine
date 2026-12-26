@@ -130,7 +130,7 @@ def render_markdown(
             "",
             "## Forced seller",
             f"- **Detected:** {panel.get('detected')}",
-            f"- **Best Window:** days={best.get('n_days', '-')}, start={best.get('start_day', '-')}, "
+            f"- **Best Window:** days={best.get('n_days', '-')}, start={best.get('d0', best.get('start_day', '-'))}, "
             f"unwind={_fmt(best.get('unwind_bits'))} bits, shock={_fmt(best.get('shock_bits'))} bits, "
             f"diff={_fmt(best.get('unwind_minus_shock'))} bits",
         ]

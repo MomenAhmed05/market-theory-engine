@@ -26,6 +26,7 @@ _REV_GRID = tuple(
 _SHAPE_CACHE: dict[tuple[int, ...], np.ndarray] = {}
 _REV_BASIS_CACHE: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray]] = {}
 _AVG_BASIS_CACHE: dict[tuple[int, int, int, int], tuple[np.ndarray, np.ndarray]] = {}
+FAINT_BITS = -6.0        # with the news filter on, a push may be this faint, but each bit below 0 asks for one more bit of return
 AVERAGE_WEIGHT = 0.25   # chosen on practice panels (1.4.1)
 
 
@@ -337,7 +338,7 @@ def scan_panel(
     already_standardized: bool = True,
     min_history_days: int = 20,
     z_clip: float | None = 6.0,
-    threshold_bits: float = 0.0,
+    threshold_bits: float | None = None,
     min_unwind_minus_shock: float = 0.0,
     reversion_filter: bool = False,
     reversion_threshold: float = DEFAULT_REVERSION_THRESHOLD,
@@ -349,6 +350,8 @@ def scan_panel(
     for every candidate window's best detection. When ``reversion_filter=True``, also requires
     ``reversion_bits > reversion_threshold`` (suppressing permanent-repricing false alarms).
     """
+    if threshold_bits is None:
+        threshold_bits = FAINT_BITS if reversion_filter else 0.0
     if int(hours_per_day) < 1 or int(max_days) < 1:
         raise ValueError("hours per day and max days must be 1 or more")
     look = np.asarray(panel, dtype=np.float64)
@@ -370,6 +373,10 @@ def scan_panel(
         Zh = residualize_panel(panel, hours_per_day=hours_per_day, min_history_days=min_history_days, z_clip=z_clip)
         hist_use = history_panel
 
+    if not np.isfinite(Zh).any():
+        raise ValueError(
+            f"too little history: raw returns need more than {int(min_history_days)} days before the first check, here are {Zh.shape[0]}"
+        )
     nd, hpd, n_assets = Zh.shape
     Z2 = Zh.reshape(nd * hpd, n_assets)
     # A mean that was estimated on a short past leaves a slow drift in every market, which looks like a push. Centre on all hours.
@@ -403,7 +410,8 @@ def scan_panel(
             Z2, w["d0"] * hpd, w["n_days"] * hpd,
             now=nd * hpd, history=hist_use, max_days=min(4, int(max_days)), hours_per_day=hpd,
         )
-        if reversion_filter and (rev is None or rev <= float(reversion_threshold)):
+        faint = max(0.0, -w["unwind_bits"])                          # a push above 0 bits asks for nothing more
+        if reversion_filter and (rev is None or rev <= float(reversion_threshold) + faint):
             continue
         Z_sub = Zh[w["d0"] : w["d0"] + w["n_days"]].reshape(hpd * w["n_days"], n_assets)
         hw = holdings(Z_sub, w["unwind_schedule"], w["unwind_tau2"], hours_per_day=hpd)

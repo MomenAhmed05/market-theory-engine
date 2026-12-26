@@ -135,3 +135,28 @@ def test_download_problems_give_one_sentence(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="damaged and is deleted"):
         check._read_zip(bad)
     assert not bad.exists()
+
+
+def test_report_markdown_shows_panel_start_day():
+    from market_theory_engine.report import render_markdown
+
+    res = {"world_meta": {"start": "2024-01-01", "end": "2024-06-01", "n_bars": 100}, "accepted": []}
+    panel = {"detected": True, "best": {"n_days": 3, "d0": 14, "unwind_bits": 12.5, "shock_bits": 2.0, "unwind_minus_shock": 10.5}}
+    md = render_markdown("demo", res, panel=panel)
+    assert "start=14" in md
+
+
+def test_noise_is_never_called_a_push():
+    """Faint pushes may be searched, but the report names a push only when the push is clear by itself."""
+    import numpy as np
+
+    from market_theory_engine.panel import unwind
+
+    faint = 0
+    for seed in range(12):
+        r = unwind.scan_panel(np.random.default_rng(seed).standard_normal((60 * 6, 60)), reversion_filter=True)
+        faint += bool(r["best"].get("detected"))
+        assert not any("push over" in x for x in view.panel(r, r["best"]))
+    assert faint                                                     # the case really happens
+    told = {"unwind_bits": 3.0, "detected": True, "n_days": 3}
+    assert any("push over 3 days" in x for x in view.panel({"reversion_filter": True, "detected": False}, told))

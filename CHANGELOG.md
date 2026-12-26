@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.4.2
+
+More weak forced sellers are found, faults in the check after costs are repaired, and wrong sentences on our pages are corrected.
+
+### Better
+- **`scan_panel(reversion_filter=True)` finds more weak sellers.** A faint push is now enough when the price comes back clearly. New panels, both versions on the same files: weak sellers 24.0% to 28.3% with 300 names, 19.8% to 29.7% with 100 names, 4.4% to 9.9% with 50 names. No seller of 1.4.1 is lost. False calls on ordinary price changes: 4.0% to 4.2%. **The test missed one limit that we wrote down before:** 9.0% false calls with 50 names and very strong news, 8.0% allowed (1.4.1: 8.6%). `threshold_bits=0.0` gives the old behaviour.
+
+### Fixed
+- **`tradeable()` on rules of the exact search** ignored `fill="open"`, a cost per bar, `force_offset` and `interval="t"`. All four work now. A rule that earns only in the overnight gap could look tradeable before.
+- **Broken prices in a table whose index has repeated values** were named in the notes but not removed.
+- **A panel that is too short** gave "nothing found". It now gives one clear sentence.
+- **The written report of a panel** showed no start day.
+
+### Corrected on our pages (the program did not change)
+- **Card 5, releases:** our GARCH + events rival had an error for two currency pairs. Right: 11.61 bp and 77.8% (before: 11.55 and 80.3%). The good 90% interval of the engine comes from a recipe in the test, which `forecast()` does not have; GARCH with the same recipe is as good. The card shows no lead any more.
+- **Card 9, generator:** the mean rank uses 8 measures, not 6. The numbers are the same.
+- **Card 10, `--oov`:** the test ran this search alone, without the default questions.
+- **Card 12, forced seller:** the row of the engine now shows what a user gets with all defaults: 9 false calls in 100 ordinary price changes and power 0.73 (1.4.1 in the same way: 8 and 0.72; the page said 8% and 0.74, with a threshold set on empty panels).
+- **Card 13, dates:** the engine ran with `segment_selective=True`, which is not the default. PELT and BOCPD with richer input are not better (14 and at most 4 of 72).
+- **Kronos, volatility of the next 7 hours:** the old numbers were one hour off. Right: median QLIKE 0.349 for the engine, 0.350 for Kronos, 0.292 for Kronos after extra training. The conclusion is the same.
+- **Exact search:** the pages of 1.4.0 and 1.4.1 named "positions in proportion to an earlier move". This version does not have that question.
+
+### Checked again
+- **Card 8, hidden patterns:** the search of 1.4.2 makes the same claims as 1.4.0 in all 160 worlds of the closed exam (73 of 120 patterns, 44 of 262 claims match nothing, no claim in 40 empty worlds).
+
+### Added
+- The README says which bars each column of `forecast()` covers.
+
 ## 1.4.1
 
 A repair of the forced-seller detector, and a new rival in the stock benchmark.

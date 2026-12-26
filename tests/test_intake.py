@@ -113,3 +113,17 @@ def test_a_price_that_never_changes_is_named():
     flat = pd.DataFrame({"time": pd.date_range("2025-01-01", periods=288 * 70, freq="5min"), "close": 100.0})
     with pytest.raises(ValueError, match="never changes"):
         mte.forecast(flat)
+
+
+def test_broken_prices_removed_with_non_unique_index():
+    """Concatenated DataFrames with duplicate indices must still have zero/negative/spike prices removed."""
+    v = PX.copy()
+    v[10] = -5.0
+    v[20] = 0.0
+    df = _table(Close=v)
+    df = pd.concat([df.iloc[:100], df.iloc[100:]])  # duplicate index if reindexed; force explicit duplicates:
+    df.index = [i % 50 for i in range(len(df))]
+    f, meta = prepare_frame(df, days=None)
+    assert any("zero or negative" in n for n in meta["notes"])
+    assert np.isnan(f["close"].iloc[10]) and np.isnan(f["close"].iloc[20])
+    assert (f["close"].dropna() > 0).all()

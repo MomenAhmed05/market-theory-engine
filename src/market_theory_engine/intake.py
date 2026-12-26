@@ -180,6 +180,8 @@ def tidy(df: pd.DataFrame, notes: list[str] | None = None) -> pd.DataFrame:
             o = np.argsort(w.to_numpy(), kind="stable")
             v = prices(df[low["close"]].iloc[o], notes, w.iloc[o])
             if not np.array_equal(v.to_numpy(), df[low["close"]].iloc[o].to_numpy(dtype=float), equal_nan=True):
-                df[low["close"]] = v.sort_index() if df.index.is_unique else df[low["close"]]
+                inv = np.empty_like(o)
+                inv[o] = np.arange(o.size)
+                df[low["close"]] = v.to_numpy(dtype=float)[inv]
     df.attrs["notes"] = notes
     return df

@@ -158,3 +158,29 @@ def test_panel_filter_does_not_retry_parts_of_a_rejected_window():
         false += unwind.scan_panel(news, reversion_filter=True)["detected"]
         found += unwind.scan_panel(x[: (d + 5) * 6], reversion_filter=True)["detected"]
     assert false <= 6 and found >= 18
+
+
+def test_scan_panel_raw_short_panel_raises_instead_of_silent_false():
+    """A raw return panel with <= min_history_days leaves zero usable days and must raise ValueError, not silently return detected=False."""
+    import pytest
+
+    rng = np.random.default_rng(7)
+    short_raw = rng.normal(0.0, 0.01, size=(15 * 6, 40))
+    with pytest.raises(ValueError, match="too little history"):
+        unwind.scan_panel(short_raw, hours_per_day=6, already_standardized=False, min_history_days=20)
+
+
+def test_panel_faint_push_needs_a_clearer_return():
+    """The filter lets the search accept a push below 0 bits, never loses a seller of the strict search, and stays quiet on empty panels."""
+    strict, loose, empty = 0, 0, 0
+    for seed in range(24):
+        g = np.random.default_rng(seed)
+        x, w = g.standard_normal((45 * 6, 150)), g.standard_normal(150)
+        empty += unwind.scan_panel(x, reversion_filter=True)["detected"]
+        x[40 * 6:43 * 6] += 0.2 * w
+        x[43 * 6:45 * 6] -= 0.18 * w
+        a = unwind.scan_panel(x, reversion_filter=True, threshold_bits=0.0)["detected"]
+        c = unwind.scan_panel(x, reversion_filter=True)["detected"]
+        assert c or not a
+        strict, loose = strict + a, loose + c
+    assert loose > strict and empty <= 1
