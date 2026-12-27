@@ -4,42 +4,28 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
 [![Version](https://img.shields.io/badge/version-1.4.3-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
-**Find the market patterns that survive a fair test. Date when they start or stop. Every loss published.**
+**Find the market patterns that survive a fair test. Date when they start or stop.**
 
-Market Theory Engine (MTE) is an open-source Python library and CLI for financial time series. On 5-minute to daily bars it:
+Market Theory Engine (MTE) is an open-source Python library and CLI for 5-minute to daily financial bars. It produces past-only Student-t return density and multi-step variance forecasts (`forecast()`), searches for small readable mechanisms (clock times, calendar releases, cycles, state thresholds, and opt-in out-of-vocabulary rules) that beat scrambled copies and hold on the unseen last third (`scan()`), and dates when a mechanism switches on, switches off, or bursts with permutation p-values and 90% confidence intervals (`date()`).
 
-1. **Forecasts** full past-only Student-t return densities and calibrated multi-step variance (`forecast()`).
-2. **Discovers** small, readable mechanisms: clock times, calendar releases, cycles, state thresholds, and opt-in out-of-vocabulary rules. It keeps only patterns that beat scrambled copies of the same data and hold on the unseen last third (`scan()`).
-3. **Dates** structural breaks when a mechanism turns on, shuts off, or bursts, with permutation p-values and 90% confidence intervals (`date()`).
-4. **Detects** hidden multi-day forced unwinds in cross-sectional return panels while rejecting ordinary permanent repricing (`scan_panel()`).
-5. **Checks tradeability** after explicit round-trip trading costs strictly on fresh holdout bars the scan never saw (`tradeable()`).
-6. **Synthesizes** realistic intraday/hourly return paths calibrated to your market's asymmetric volatility, tails, and intraday seasonality (`MTEGenV3`).
+It also detects multi-day forced unwinds in cross-sectional return panels while rejecting ordinary permanent repricing (`scan_panel()`), checks whether discovered patterns survive round-trip trading costs strictly on fresh holdout bars (`tradeable()`), and simulates synthetic intraday or hourly return paths calibrated to a market's asymmetric volatility, tails, and seasonality (`MTEGenV3`).
 
 ![MTE hero card](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/hero-card-1280x640.png)
 
 **[Quick start](#quick-start) · [All 15 comparisons](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md) · [Where it loses](#where-it-fails) · [How it works](#how-it-works) · [Check it yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md)**
-
-- **Forecasts from 5 minutes to 4 hours:** proven ahead of GARCH-t, HAR and LightGBM on 15 of 15 real markets at every bar size. Best 5-minute return forecast in 72 of 72 market-years and best volatility forecast in 68 of 72 (v1.3: 64). At 4 hours: best in 65 of 67 (v1.3: 56, proven on 7 of 15).
-- **Hourly US stocks:** proven ahead on 39 of 39 stocks, best in 424 of 427 stock-years (v1.3: 386). Also ahead of Kronos, LSTM and TCN on 40 of 40.
-- **New daily forecast:** best in 33 of 57 market-years (v1.3: 10), and better than v1.3 on 118 of 124 markets that were not used to build it.
-- **It finds more hidden patterns:** in a closed exam with 120 patterns in worlds that no version had seen, v1.4 finds 73 (`--exact`) and v1.3 55. No claim in 40 empty worlds.
-- **It now works on hourly and daily bars:** v1.3 missed almost every pattern there. v1.4 finds 146 of 200 on daily bars (v1.3: 0).
-- **Few false claims:** 0 of 1,000 new noise worlds, also with all new questions on; the run before the last repair had 6 and 7 (LightGBM: 383 of 500).
-- **Published losses:** daily forecasts miss the 80% rule, event bars 27 of 72 (LightGBM 44), 44 of 262 claims in the exam match no pattern, retail sales dates 0 of 5. See [Where it fails](#where-it-fails).
-- **Correction:** the GARCH-t and HAR rivals in the 1.3.0 benchmarks were set up too weakly. All numbers here use repaired rivals. See the [benchmarks page](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md#correction-of-the-130-benchmarks).
 
 ```bash
 pip install market-theory-engine
 mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # download, test, print verdicts, draw card
 ```
 
-Benchmark results are run by the author on pre-specified rules; [check the engine yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md). Research software, not investment advice.
+Benchmark results are run by the author under pre-specified rules; [check the engine yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md). Research software, not investment advice. Note: the GARCH-t and HAR rivals in the 1.3.0 benchmarks were configured too weakly; all numbers below use repaired rivals ([details](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md#correction-of-the-130-benchmarks)).
 
 ## Benchmarks vs competitors (v1.4)
 
 ![Overview](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/01_overview.jpg)
 
-15 comparisons. "Same as v1.3" means that v1.4 did not change this part. Verdicts match the scorecard ([`docs/figures/15_scorecard.jpg`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/15_scorecard.jpg)).
+15 comparisons. "Same as v1.3" means that v1.4 left this part unchanged. Verdicts match the scorecard ([`docs/figures/15_scorecard.jpg`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/15_scorecard.jpg)).
 
 | Card | Comparison | Engine (v1.4) | v1.3 or best rival | Verdict |
 |---|------------|-----------------|------------|---------|
@@ -52,7 +38,7 @@ Benchmark results are run by the author on pre-specified rules; [check the engin
 | 5 | Return path after scheduled releases (284 events) | CRPS 11.69 bp, 90% interval covers **88.4%** | GARCH + events 11.61 bp (77.8%), and with the same interval recipe 11.73 bp (89.8%); LightGBM 13.01 (84.2%) | **on par** (test recipe, not part of `forecast()`) |
 | 6 | Fresh synthetic worlds (128 worlds, 4 regimes) | first in **4 / 4** regimes | LightGBM, GARCH-t | **win** |
 | 7 | False claims on noise | default **0 / 1,000**; all new questions **0 / 1,000** (at most 0.37% with 95% confidence; worlds of 180 days) | LightGBM 383 / 500; Event Study and LASSO 100% | **win** |
-| 8 | Hidden patterns in one market (closed exam, 120 patterns) | **73 / 120**; 44 of 262 claims match nothing | v1.3 55 / 120 (24 of 136); practice worlds: v1.4 27 / 66, v1.3 18, LASSO 7, Event Study 6 | **win** |
+| 8 | Hidden patterns in one market (closed exam, 120 patterns) | **73 / 120** (`--exact`); 44 of 262 claims match nothing | v1.3 55 / 120 (24 of 136); practice worlds: v1.4 27 / 66, v1.3 18, LASSO 7, Event Study 6 | **win** |
 | 9 | Synthetic market generator | composite rank **2.42**, first of 6 models; a plain block bootstrap is better (2.10 against 3.13 in a table of 7) | GARCH-t 2.83, GJR 2.99, EGARCH 3.52, RTS-GAN 4.33, TimeGAN 4.91 | **mixed** (same as v1.3; not a fresh test) |
 | 10 | Patterns outside the vocabulary (opt-in `--oov`) | **51 / 116**, 0 of 51 wrong, 3.0% on noise | LightGBM 70 / 117, but 77% on noise | **mixed** (same as v1.3) |
 | 11 | Known scheduled releases (5 macro markets) | employment **4 / 5** without a calendar, FOMC **4 / 5** with one, retail sales **0 / 5** | Event Study with calendar: 4, 4, 2 of 5 | **mixed** (same as v1.3) |
@@ -65,24 +51,25 @@ Full tables, confidence intervals, and limits: [`docs/BENCHMARKS.md`](https://gi
 
 ![The real markets](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/02_real_markets.jpg)
 
-**Forecasts of real markets.** On 5-minute bars of 15 markets the engine has the best return forecast in 72 of 72 market-years and the best volatility forecast in 68 of 72. v1.4 has a second model for the next bar and up to one hour. Both models are averaged, and the one with the better past score gets the larger share (25% to 75%). Bars of 1 hour, 4 hours and 1 day have new models. At 4 hours the lead is now proven on 15 of 15 markets (v1.3: 7). Daily bars: best in 33 of 57 market-years, v1.3 in 10.
+**Forecasts of real markets.** On 5-minute bars across 15 markets, the engine has the best return forecast in 72 of 72 market-years and the best volatility forecast in 68 of 72. Version 1.4 adds a second model for the next bar and up to one hour; both models are averaged, with the better past scorer getting the larger weight (25% to 75%). Hourly, 4-hour, and daily bars also have new models: at 4 hours the lead is proven on 15 of 15 markets (compared to 7 in v1.3), and on daily bars v1.4 is best in 33 of 57 market-years (v1.3: 10).
 
 ![Hidden patterns](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/08_two_year_worlds.jpg)
 
-**Finding hidden patterns.** The exam has 160 new worlds: 120 with one hidden pattern and 40 empty ones. The rules were written down first, and each version ran once. v1.4 finds 73 patterns and v1.3 55; 18 are found only by v1.4 and none only by v1.3.
+**Finding hidden patterns.** The closed exam runs once on 160 unseen worlds: 120 with a single hidden pattern and 40 empty, with rules fixed beforehand. Version 1.4 finds 73 of the 120 patterns with `--exact` vs 55 for v1.3 (18 found only by v1.4, none only by v1.3), with zero claims on the 40 empty worlds. Discovery also now works on hourly and daily bars, where v1.3 missed almost everything (146 of 200 hidden patterns in made-up daily files vs 0 in v1.3).
 
 ### Where it fails
 
-- **Wide quotes:** when closing prices jump between bid and ask, the scan can report a rule that nobody can trade. The report then warns that the profit needs the first bar.
-- **It does not build portfolios.** The engine tests single patterns after costs on data that the search did not use. It gives no advice on what to buy, and a pattern that passes can stop at any time.
-- **Daily bars** ([card 04](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/04_bar_sizes.jpg)): the lead is proven on 7 of 14 markets. The rule asks for 80%.
-- **Daily forecasts of government bonds** ([card 14](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/14_daily_forecasts.jpg)): LightGBM trained on all markets is better, with proof. It is also best in more single market-years (606 against 497 of 1,666).
-- **Event bars** ([card 06](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/06_variance.jpg)): LightGBM leads on extreme 5-minute bars, 44 against 27 of 72.
-- **Claims beside the pattern** ([card 08](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/08_two_year_worlds.jpg)): about one claim in six matches no planted pattern: 44 of 262 in the closed exam (v1.3: 24 of 136). Calendar patterns are still hard: 9 of 30 found.
+- **Wide quotes:** The scan can report a rule that nobody can trade if closing prices jump between bid and ask. The report then warns that the profit needs the first bar.
+- **It does not build portfolios.** The engine tests single patterns after costs on data that the search did not use. It doesn't give any advice on what to buy and a pattern that has passed can stop at any time.
+- **Daily bars** ([card 04](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/04_bar_sizes.jpg)): the lead is proven on 7/14 markets. The rule requires 80%.
+- **Daily forecasts of government bonds** ([card 14](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/14_daily_forecasts.jpg)): LightGBM trained on all markets is better, with proof. It is also best in more single market-years (606 vs 497 out of 1,666).
+- **Event bars** ([card 06](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/06_variance.jpg)): LightGBM is best on extreme 5-minute bars. It is best in 44 out of 72 market-years and MTE is best in 27.
+- **Claims beside the pattern** ([card 08](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/08_two_year_worlds.jpg)): About one claim in six did not match a planted pattern. This was 44 out of 262 claims (v1.3: 24 out of 136) in the closed exam. It is still difficult to identify calendar patterns. MTE found 9 out of 30.
+- **False claims:** the final version had 0 false worlds in 1,000. The run before the last repair had 6 by default and 7 with `--exact`.
 - **Retail sales dates** ([card 11](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/11_known_effects.jpg)): 0 of 5 markets.
-- **Outside its vocabulary** ([card 10](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/10_unknown_kinds.jpg)): LightGBM finds more (70 of 117 against 51 of 116), and `--oov` made a claim on 3 of 12 real-crypto control slices, so it failed its written check (at most 2). It stays opt-in.
+- **Outside its vocabulary** ([card 10](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/10_unknown_kinds.jpg)): LightGBM captured more patterns: 70 out of 117 versus 51 out of 116. `--oov` made a claim on 3 of 12 real-crypto control slices, so it failed its written check (at most 2). It stays opt-in.
 - **Synthetic generator** ([card 09](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/09_synthetic_generator.jpg)): a plain block bootstrap is better than all six models, the test stocks were used twice, and one-step prediction (TSTR loss 0.0100) trails GARCH-t (0.0023) and GJR-GARCH (0.0025).
-- **Limits for large losses:** at 5 and 15 minutes the forecast fails the strict value-at-risk test on all 15 markets, because large losses come in groups. At 4 hours 10 of 15 pass. The rivals are close to this: GARCH-t passes on 1 market at 5 and 15 minutes, 4 at 60 minutes (engine 3) and 8 at 4 hours.
+- **Limits for large losses:** at 5 and 15 minutes the forecast fails the strict value-at-risk test on all 15 markets since large losses appear in clusters. At 4 hours 10 of 15 pass. The rivals are close to this: GARCH-t passes on 1 market at 5 and 15 minutes, 4 at 60 minutes (engine 3) and 8 at 4 hours.
 - **Bid prices:** a clock rule on bid prices can be only a wider spread. Two rules that earlier versions listed at the daily currency rollover are mostly this.
 - **The test after costs has limits:** it does not correct for many rules (with 10 rules without any profit, about 22% of scans show at least one false TRADEABLE), each new check is one more chance for a false result, a fixed cost is wrong when the spread widens at the time of the rule, and the default entry includes the opening gap (use `fill="open"`).
 
@@ -103,7 +90,7 @@ git clone https://github.com/MomenAhmed05/market-theory-engine && cd market-theo
 pip install -e ".[dev]"
 ```
 
-Requires Python 3.10+. Core dependencies (installed automatically): `numpy`, `pandas` (2.x or 3.x), `scipy`, `pyarrow`, `numba`, `lightgbm`, `scikit-learn`, `threadpoolctl`, `matplotlib`. Numba compiles a few numerical kernels on first use (takes a few seconds once).
+Requires Python 3.10+. Core dependencies (installed automatically): `numpy`, `pandas` (2.x or 3.x), `scipy`, `pyarrow`, `numba`, `lightgbm`, `scikit-learn`, `threadpoolctl`, `matplotlib`. Numba will compile some numerical kernels the first time they are called (a few seconds once).
 
 For the MCP server (use MTE from AI assistants):
 
@@ -153,7 +140,7 @@ saved      mte_check_out: five.json, five_findings.json, five_card.png
 
 **Confirmed** means unlikely to be chance in this window and held on the unseen last third. It can stop at any time. **None confirmed** is not proof that no pattern exists. `mte --help` explains the words.
 
-Tables can use commas, semicolons or tabs, usual column names (`Date`, `Adj Close`, `timestamp`, Unix times) and text numbers. The report names every change to your data in a `note` line.
+Tables may use commas, semicolons or tabs as delimiters, can contain standard column names (such as `Date`, `Adj Close`, `timestamp`, Unix times), and text numbers. The report lists every change made to your data on a `note` line.
 
 ### Python
 
@@ -211,7 +198,7 @@ With `market-theory-engine[mcp]` installed, `mte-mcp` exposes six tools: `mte_ch
 {"mcpServers": {"mte": {"command": "mte-mcp"}}}
 ```
 
-You can also view the server on [Glama](https://glama.ai/mcp/servers/MomenAhmed05/market-theory-engine) to browse its tools, inspect its quality score, or test it online with [MCP Inspector](https://glama.ai/mcp/inspector).
+You can also browse the server's tools, check its quality score, or test it online on [Glama](https://glama.ai/mcp/servers/MomenAhmed05/market-theory-engine) with [MCP Inspector](https://glama.ai/mcp/inspector).
 
 ### Real vs tradeable (off by default)
 
@@ -231,7 +218,7 @@ A pandas DataFrame, `.parquet`, or `.csv` file with one row per bar:
 | `volume`, `oi` | no | optional volume (used by the forecast on bars of 5 minutes to 4 hours) and open interest; both are also used by the opt-in out-of-vocabulary family |
 | `caldays` | no | optional 0/1 flag marking custom scheduled event days (e.g. FOMC, earnings) for `DATED` |
 
-Bars must be 5 minutes or a multiple of 5 minutes (`5m`, `15m`, `60m`, `240m`, `1d`) with at least 60 calendar days of history (daily bars: about one year). Missing bars are handled natively without imputation.
+Bars must be 5 minutes or multiples of 5 minutes (`5m`, `15m`, `60m`, `240m`, `1d`) with at least 60 calendar days of history (daily bars: about one year). Missing bars are handled natively without imputation.
 
 ## How it works
 
@@ -258,11 +245,11 @@ flowchart TD
    - `PERIODIC`: non-diurnal cycles from 1 to 48 hours (without cycles that meet 12 times of day or fewer).
    - `STATE-X`: past-only state thresholds (trailing returns, 1-day highs/lows, flow EMAs, round levels, volatility regimes, lagged shocks) screened with HAC variance and flow/volatility rivals.
    - `DATED`: return location **or volatility (`VOL`)** on `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` event flags.
-   - **Exact search** (`exact=True`, `mte scan --exact`; always on from bars of one hour): clock times and calendar days crossed with an earlier move, extreme moves and first breaks. It has its own test, which turns the sign of whole days, and its own budget for false claims (0.001).
+   - **Exact search** (`exact=True`, `mte scan --exact`; always on from bars of one hour): clock times and calendar days crossed with an earlier move, extreme moves and first breaks. It has its own test (flipping the sign of whole days), and its own budget for false claims (0.001).
 4. **Sequential null calibration.** Every family re-runs its full search on shifted or rotated copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for confirmation) at `alpha = 0.01` split across families, with exact fallback when tail fits are heavy-tailed.
-5. **Two-stage confirmation & deduplication.** Candidates found on the first two thirds are re-tested on the unseen last third and kept only if their gain is positive, their confirmation null passes, and their gain stays positive in **both halves** of the last third. Programs overlapping by more than 50% of episodes are deduplicated.
+5. **Two-stage confirmation & deduplication.** Candidates found on the first two thirds are re-tested on the unseen last third and kept only if their gain is positive, their confirmation null passes, and their gain stays positive in **both halves** of the last third. Any program where more than 50% of episodes overlap is deduplicated.
 6. **Self-calibrating out-of-vocabulary family (`scan(..., oov=True)`).** Opt-in 4-head LightGBM proposer on residualized features, distilled into multi-block threshold rules and tested on the unseen last third with an in-sample shift null, requiring **zero external reference pool and zero abstention**.
-7. **Break dating, panel unwinds, and synthesis.** `date()` runs segment-selective scanning plus autocorrelation-safe block-permutation CUSUM to date starts, stops, and bursts with 90% CIs; `scan_panel(reversion_filter=True)` pairs Bayesian multi-day unwind detection with a leave-one-out reversion classifier to reject permanent repricing; `MTEGenV3` is a standalone opt-in synthetic generator (`mte generate` or `MTEGenV3().fit(df).simulate(ts, seed=...)`) sharing the same asymmetric volatility and seasonality math (not used inside `scan()`'s shift nulls).
+7. **Break dating, panel unwinds, and synthesis.** `date()` runs segment-selective scanning plus autocorrelation-safe block-permutation CUSUM to date starts, stops, and bursts with 90% CIs; `scan_panel(reversion_filter=True)` combines Bayesian multi-day unwind detection and a leave-one-out reversion classifier to reject permanent repricing; `MTEGenV3` is a standalone opt-in synthetic generator (`mte generate` or `MTEGenV3().fit(df).simulate(ts, seed=...)`) with the same asymmetric volatility and seasonality math (not used in `scan()` shift nulls).
 
 Full architectural details and module map: [`docs/ARCHITECTURE.md`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/ARCHITECTURE.md).
 
