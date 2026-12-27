@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats as _scipy_stats
 
-from . import api
+from . import api, blocks
 from .stream import TS_NAMES, _read_any, build_stream
 
 BOOT_N = 10_000
@@ -404,77 +404,41 @@ def _score_firings(idx, prep, n, cut_idx, r_bp, gap_bp=None, force_offset=None, 
     )
 
 
-def _bootstrap_verdict(g, cost_bp, n_boot=BOOT_N, seed=BOOT_SEED, cost_firing=None, interval="bootstrap"):
-    if interval not in ("bootstrap", "t"):
-        raise ValueError("interval must be 'bootstrap' or 't'")
+def _bootstrap_verdict(g, cost_bp, n_boot=BOOT_N, seed=BOOT_SEED, cost_firing=None, interval="bootstrap", day=None, hold_days=1):
+    """Mean trade before and after cost with 95% ranges. ``day``: number of the trading day on which each trade starts."""
+    blocks.check_method(interval)
     g = np.asarray(g, dtype=float)
-    if cost_firing is not None:
-        cf = np.asarray(cost_firing, dtype=float)
-        m = np.isfinite(g)
-        g = g[m]
-        cf = cf[m]
-    else:
-        cf = None
-        g = g[np.isfinite(g)]
+    m = np.isfinite(g)
+    day = np.arange(g.size) if day is None else np.asarray(day)
+    cf = None if cost_firing is None else np.asarray(cost_firing, dtype=float)[m]
+    g, day = g[m], day[m]
     n = int(g.size)
     if n == 0:
         return {
             "n_firings": 0, "gross_bp": None, "net_bp": None, "interval_bp": [None, None],
             "gross_interval_bp": [None, None], "break_even_bp": None, "verdict": "UNDETERMINED",
         }
-    gross = float(g.mean())
-    if interval == "t" and n >= 2:
+    net_arr = g - (float(cost_bp) if cf is None else cf)
+    gross, net = float(g.mean()), float(net_arr.mean())
+    extra = {} if cf is None else {"cost_bp_mean": float(cf.mean()), "cost_bp_min": float(cf.min()), "cost_bp_max": float(cf.max())}
+    if interval == "bootstrap":
+        lo, hi, L = blocks.block_range(net_arr, day, hold_days, n_boot, seed)
+        glo, ghi, _ = blocks.block_range(g, day, hold_days, n_boot, seed)
+        extra["block_days"] = L
+    elif n < 2:
+        lo = hi = glo = ghi = None
+    elif interval == "t":
         q = float(_scipy_stats.t.ppf(0.975, n - 1))
-        se = float(g.std(ddof=1) / np.sqrt(n))
-        glo, ghi = gross - q * se, gross + q * se
-        if cf is None:
-            net = float(gross - cost_bp)
-            lo, hi = glo - cost_bp, ghi - cost_bp
-            extra = {}
-        else:
-            net_arr = g - cf
-            net = float(net_arr.mean())
-            se_n = float(net_arr.std(ddof=1) / np.sqrt(n))
-            lo, hi = net - q * se_n, net + q * se_n
-            extra = {
-                "cost_bp_mean": float(cf.mean()),
-                "cost_bp_min": float(cf.min()),
-                "cost_bp_max": float(cf.max()),
-            }
-        glo, ghi, lo, hi = float(glo), float(ghi), float(lo), float(hi)
-        verdict = "TRADEABLE" if lo > 0 else ("NOT TRADEABLE" if hi < 0 else "UNDETERMINED")
-        return {
-            "n_firings": n, "gross_bp": gross, "net_bp": net, "interval_bp": [lo, hi],
-            "gross_interval_bp": [glo, ghi], "break_even_bp": gross, "verdict": verdict, **extra,
-        }
-    rng = np.random.default_rng(int(seed))
-    boot = np.empty(int(n_boot), dtype=float)
-    chunk = 1000
-    if cf is None:
-        net = float(gross - cost_bp)
-        for i in range(0, int(n_boot), chunk):
-            k = min(chunk, int(n_boot) - i)
-            boot[i : i + k] = g[rng.integers(0, n, size=(k, n))].mean(axis=1)
-        lo, hi = np.percentile(boot - cost_bp, [2.5, 97.5])
-        extra = {}
+        (glo, ghi), (lo, hi) = ((float(x.mean() - q * x.std(ddof=1) / np.sqrt(n)), float(x.mean() + q * x.std(ddof=1) / np.sqrt(n)))
+                                for x in (g, net_arr))
     else:
-        net_arr = g - cf
-        net = float(net_arr.mean())
-        boot_net = np.empty(int(n_boot), dtype=float)
-        for i in range(0, int(n_boot), chunk):
-            k = min(chunk, int(n_boot) - i)
-            ix = rng.integers(0, n, size=(k, n))
-            boot[i : i + k] = g[ix].mean(axis=1)
-            boot_net[i : i + k] = net_arr[ix].mean(axis=1)
-        lo, hi = np.percentile(boot_net, [2.5, 97.5])
-        extra = {
-            "cost_bp_mean": float(cf.mean()),
-            "cost_bp_min": float(cf.min()),
-            "cost_bp_max": float(cf.max()),
-        }
-    glo, ghi = np.percentile(boot, [2.5, 97.5])
-    lo, hi, glo, ghi = float(lo), float(hi), float(glo), float(ghi)
-    verdict = "TRADEABLE" if lo > 0 else ("NOT TRADEABLE" if hi < 0 else "UNDETERMINED")
+        rng = np.random.default_rng(int(seed))
+        boot = []
+        for i in range(0, int(n_boot), 1000):
+            ix = rng.integers(0, n, size=(min(1000, int(n_boot) - i), n))
+            boot.append((g[ix].mean(axis=1), net_arr[ix].mean(axis=1)))
+        (glo, ghi), (lo, hi) = ([float(v) for v in np.percentile(np.concatenate(b), [2.5, 97.5])] for b in zip(*boot))
+    verdict = "UNDETERMINED" if lo is None else "TRADEABLE" if lo > 0 else ("NOT TRADEABLE" if hi < 0 else "UNDETERMINED")
     return {
         "n_firings": n, "gross_bp": gross, "net_bp": net, "interval_bp": [lo, hi],
         "gross_interval_bp": [glo, ghi], "break_even_bp": gross, "verdict": verdict, **extra,
@@ -523,11 +487,11 @@ def _score_item(
     best, gross, n_search, starts, ends = _score_firings(
         idx, prep, n, cut_idx, r_bp, gap_bp=gap_bp, force_offset=force_offset, holdout_idx=holdout_idx,
     )
-    if cost_vec is not None:
-        firing_cost = 0.5 * (cost_vec[starts] + cost_vec[ends]) if starts.size else np.zeros(0)
-        stats = _bootstrap_verdict(gross, 0.0, cost_firing=firing_cost, interval=interval)
-    else:
-        stats = _bootstrap_verdict(gross, cost, interval=interval)
+    bar_day = np.unique(ts.normalize().asi8, return_inverse=True)[1]                 # number of the trading day of each bar
+    longer = ends - starts + 1 > np.bincount(bar_day).max()                          # open for more bars than one day has
+    hold_days = int((bar_day[ends] - bar_day[starts])[longer].max()) + 1 if longer.any() else 1
+    firing_cost = None if cost_vec is None else 0.5 * (cost_vec[starts] + cost_vec[ends]) if starts.size else np.zeros(0)
+    stats = _bootstrap_verdict(gross, cost, cost_firing=firing_cost, interval=interval, day=bar_day[starts], hold_days=hold_days)
     rec = {
         "program": _jsonable(item.get("actor") if item.get("actor") is not None else item.get("program")),
         "computable": True, "reason": None, "align_offset": int(best),
@@ -582,7 +546,7 @@ def _tradeable_exact(
     data, result, cost: float, days, holdout_from,
     *, cost_vec=None, gap_bp=None, force_offset=None, interval: str = "bootstrap", frame_ts=None,
 ) -> list[dict]:
-    """Exact rules: profit per trade after cost. Whole days are resampled for the interval."""
+    """Exact rules: profit per trade after cost. The interval draws whole blocks of days again (blocks.py)."""
     from .config import EngineConfig
     from .discovery import exact_run
 
@@ -644,8 +608,7 @@ def tradeable(
         raise ValueError("fill must be 'close' or 'open'")
     if force_offset is not None and (isinstance(force_offset, bool) or force_offset not in (0, 1)):
         raise ValueError("force_offset must be None, 0 or 1")
-    if interval not in ("bootstrap", "t"):
-        raise ValueError("interval must be 'bootstrap' or 't'")
+    blocks.check_method(interval)
     cost_is_scalar = isinstance(cost_bp, (int, float, np.integer, np.floating)) and not isinstance(cost_bp, bool)
     if cost_is_scalar:
         cost = _cost(cost_bp)

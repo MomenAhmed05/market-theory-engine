@@ -105,6 +105,8 @@ def trade_text(t: dict, cost_bp) -> str:
     if not t.get("n_firings"):
         return f"{c}: {t.get('verdict')}, no trades in the test window"
     lo, hi = t["interval_bp"]
+    if lo is None:
+        return f"{c}: {t['verdict']}, net {t['net_bp']:.2f} bp per trade, {t['n_firings']} trades, too few trades for a range"
     return f"{c}: {t['verdict']}, net {t['net_bp']:.2f} [{lo:.2f}, {hi:.2f}] bp per trade, {t['n_firings']} trades, break-even {t['break_even_bp']:.2f} bp"
 
 
@@ -116,9 +118,14 @@ def date_text(d: dict) -> str:
     return f"{d.get('direction')} on {when(d.get('date'))} (p {small(d.get('p'))}{more})"
 
 
+def any_time(bp) -> str:
+    """The profit of the same trade at a random time in the same window: a rising market pays every buyer."""
+    return "" if bp is None else f" (the same trade at any time: {bp:+.1f})"
+
+
 def unseen(x: dict) -> str:
     if x["bp_unseen"] is not None:
-        return f"unseen {x['bp_unseen']:+.1f} bp per trade before costs, {x['trades_unseen']:,} trades"
+        return f"unseen {x['bp_unseen']:+.1f} bp per trade before costs{any_time(x['bp_any_time'])}, {x['trades_unseen']:,} trades"
     return f"unseen +{x['gain_bits_unseen']:.1f} bits" if x["gain_bits_unseen"] is not None else ""
 
 

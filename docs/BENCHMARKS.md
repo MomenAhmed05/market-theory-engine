@@ -93,7 +93,22 @@ The GARCH-t and HAR rivals in the 1.3.0 benchmarks were set up too weakly. Three
 - **vs Kronos-base:** proven ahead on **40 of 40**, +0.27 bits per bar with the best settings that we found for it on 2005 (80 past bars, no volume, full sampling, Student-t density, wider by 1.37). With its default sampling the lead is +0.63. After more training on these 40 stocks with data up to 2005 (300 steps, recipe of its authors) the lead is +0.15, proven on 35 of 40. **For the volatility of the next 7 hours it is as good as the engine:** mean QLIKE 0.744 against 0.714 for the engine, median 0.350 against 0.349; the engine is proven better on 4 stocks and worse on 3. After the extra training Kronos is better on most stocks there: median 0.292 (mean 0.744), proven better on 10 stocks and worse on 2. (Up to 1.4.1 these numbers were one hour off; the conclusion is the same.) Its training data probably includes these years, which helps it; the engine was developed with these stocks in view, which helps the engine.
 - **vs classical rivals (39 stocks):** best D in **424 of 427** stock-years (v1.3: 386); proven ahead on **39 of 39** stocks against each of GARCH-t (+0.16), HAR (+0.20), LightGBM (+0.09) and XGBoost (+0.16). Best F in 284 of 427 (v1.3: 235).
 - **Losses:** on event bars `E` the engine is best in 203 of 395 stock-years (GARCH-t 70, XGBoost 81). GARCH-t has the better volatility forecast on 7 of 39 full stocks. The mean QLIKE is 3.54, in v1.3 it was 1.85: one false price of JNJ in March 2010 decides this mean. On this mean the LSTM (3.32) and the TCN (3.15) are also better than v1.4 (3.48 on the same 40 stocks); v1.3 had 1.84. In 71 of 80 pairs of stock and horizon the new model has the lower loss.
+- **Not one lucky period, but uneven against LightGBM.** We drew whole weeks again for all 39 stocks together (1,014,479 bars, 544 weeks). HAR was not part of this check.
 
+  | Rival | Lead, bits per bar | 95% range, 1-week blocks | 95% range, 13-week blocks | Weeks ahead | Part of the lead from the best tenth of weeks |
+  |---|---:|---|---|---:|---:|
+  | GARCH-t | +0.161 | +0.158 to +0.164 | +0.156 to +0.166 | 544 of 544 | 15% |
+  | LightGBM | +0.090 | +0.080 to +0.101 | +0.063 to +0.125 | 537 of 544 | **44%** |
+  | XGBoost | +0.157 | +0.146 to +0.169 | +0.130 to +0.193 | 543 of 544 | 29% |
+
+  | Lead by year | 2005 | 2006 | 2007 | 2008 | 2009 | 2010 | 2011 | 2012 | 2013 | 2014 | 2015 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | GARCH-t | .131 | .136 | .143 | .168 | .187 | .166 | .172 | .175 | .170 | .172 | .169 |
+  | LightGBM | .081 | .060 | .121 | **.307** | .154 | .050 | .044 | .041 | .043 | .047 | .046 |
+  | XGBoost | .090 | .078 | .127 | .344 | .201 | .123 | .121 | .146 | .166 | .182 | .141 |
+
+  The lead over LightGBM is largest in the crisis of 2008. In quiet years (2010 to 2015) it is 0.04 to 0.05, half of the average. 2005 starts in August.
+- **Hours of the day.** One third of the bars lie outside 9 to 16 h New York time. Inside these hours the lead is +0.111 over GARCH-t, +0.091 over LightGBM and +0.114 over XGBoost; outside it is +0.265, +0.091 and +0.243. The engine is ahead on 39 of 39 stocks in both parts. GARCH-t does not know the time of day, and that explains a part of its loss.
 
 ---
 
@@ -202,6 +217,27 @@ Pooled lead across all 128 worlds (95% CI): `+0.0115 [+0.0098, +0.0133]` vs Ligh
 **Bars of one hour or more**, where the new questions are always on: 1 false claim in 1,329 empty hourly worlds and 0 in 3,000 empty daily worlds.
 
 **Known limit: wide quotes.** When the closing price jumps between bid and ask, the return of one bar is partly undone by the next bar. This is real in the price table, but nobody can trade it. On random hourly prices with a spread of 30 bp the scan reports rules in 9 of 10 worlds. All 12 rules carry a warning ("entered one bar later, ...% of the profit is left"). With a spread of 10 bp or none there is no rule in 20 worlds. Use mid prices or longer bars when the spread is wide.
+
+**After costs: the answer TRADEABLE for rules without profit.** Up to version 1.4.3, the 95% range of `tradeable()` drew single trades (clock rules) or single days (all other rules) again. It was too narrow for short test windows. Now it draws blocks of days: one day when every trade closes within a day, else two holding times and at least 5 days. It is wider when there are few blocks. Below: 3,000 made-up worlds for each line; about 2.5% wrong answers are expected. "Finds" is how often a real profit of 2.8 simple standard errors gets the answer TRADEABLE.
+
+| Trades | Wrong, old range | Wrong, new range | Finds, old | Finds, new |
+|---|---:|---:|---:|---:|
+| 1 a day, 10 days | 6.1% | 3.4% | 77% | 65% |
+| 1 a day, 20 days | 3.8% | 3.0% | 79% | 74% |
+| 1 a day, 30 days | 3.8% | 3.1% | 77% | 74% |
+| 1 a day, 60 days | 3.2% | 2.8% | 79% | 77% |
+| 1 a day, 250 days | 2.6% | 2.5% | 80% | 79% |
+| 1 a week, 26 weeks | 3.6% | 2.4% | 79% | 74% |
+| 1 a week, 52 weeks | 2.7% | 2.3% | 78% | 76% |
+| every 65 minutes, open 2 hours, 30 days | 3.0% | 2.1% | 56% | 52% |
+| every 65 minutes, open 2 hours, 120 days | 2.8% | 2.7% | 55% | 54% |
+| 6 a day that overlap, 120 days | 4.0% | 3.8% | 44% | 44% |
+| open 5 days, one at a time, 500 days | 3.0% | 2.9% | 80% | 78% |
+| 1 a day, busy and quiet times, 250 days | 2.6% | 2.5% | 78% | 78% |
+| 1 a day, each day linked to the last by 0.1, 250 days | 4.4% | 4.2% | 77% | 77% |
+| 1 a day, linked by 0.3, 250 days | 8.3% | 8.1% | 73% | 73% |
+
+All lines are for one market. The largest gain is at 10 days: 6.1% wrong answers become 3.4%, and the finds fall from 77% to 65%. When the profit of one day follows the day before (link of 0.3), 8% of the answers are still wrong. The search for patterns itself is not changed.
 
 ---
 

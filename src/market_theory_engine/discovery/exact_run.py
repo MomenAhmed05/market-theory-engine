@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from .. import blocks
 from ..parallel import one_blas_thread
 
 from ..baseline import ladder as _ladder
@@ -162,15 +163,22 @@ def trade_items(P: exact.Panel, items: list[dict], cfg: EngineConfig, cost_bp: f
         else:
             late = sg * (C[t + lag + 1 + w, i] - C[t + lag + 1, i])
             nl = float((late - cost).mean())
-        if interval == "t":
+        L = {}
+        if interval == "bootstrap":
+            hold = -(-w // P.bpd)                                                           # days a trade is open, rounded up
+            lo, hi, L["block_days"] = blocks.block_range(g - cost, day, hold, n_boot, seed + j)
+            glo, ghi, _ = blocks.block_range(g, day, hold, n_boot, seed + j)
+        elif np.unique(day).size < 2:
+            lo = hi = glo = ghi = None
+        elif interval == "t":
             lo, hi = _day_t(g - cost, day)
             glo, ghi = _day_t(g, day)
         else:
             lo, hi = _day_boot(g - cost, day, n_boot, seed + j)
             glo, ghi = _day_boot(g, day, n_boot, seed + j)
-        v = "TRADEABLE" if lo > 0 and nl > 0 else ("NOT TRADEABLE" if hi < 0 else "UNDETERMINED")
+        v = "UNDETERMINED" if lo is None else "TRADEABLE" if lo > 0 and nl > 0 else ("NOT TRADEABLE" if hi < 0 else "UNDETERMINED")
         extra_cost = {"cost_bp_min": float(np.min(cost)), "cost_bp_max": float(np.max(cost))} if cost_vec is not None else {}
         out.append({**rec, "gross_bp": float(g.mean()), "net_bp": float((g - cost).mean()), "interval_bp": [lo, hi],
                     "gross_interval_bp": [glo, ghi], "break_even_bp": float(g.mean()), "net_bp_one_bar_later": nl,
-                    "cost_bp_mean": float(np.mean(cost)), **extra_cost, "n_days": int(np.unique(day).size), "verdict": v})
+                    "cost_bp_mean": float(np.mean(cost)), **extra_cost, "n_days": int(np.unique(day).size), **L, "verdict": v})
     return out

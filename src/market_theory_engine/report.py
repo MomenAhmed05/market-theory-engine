@@ -32,6 +32,7 @@ def _mechanism_rows(res: dict, dates: list | None = None, trade: list | None = N
             "search_bits": _fmt(v["gain_bits_search"]),
             "unseen_bits": _fmt(v["gain_bits_unseen"]),
             "bp": _fmt(v["bp_unseen"], 1),
+            "any_time": _fmt(v["bp_any_time"], 1),
             "trades": f"{v['trades_unseen']:,}" if v["trades_unseen"] is not None else "-",
             "p_null": small(v["p_null"]) if v["p_null"] is not None else (v["p_null_text"] or "-"),
             "break_date": date_text(d) if d else "-",
@@ -90,12 +91,12 @@ def render_markdown(
     rows = _mechanism_rows(res, dates=dates, trade=trade)
     if rows:
         lines += [
-            "| Pattern | p | Unseen, bp per trade before costs | Trades | Unseen, bits | Search, bits | Start or stop | After costs |",
-            "|---|---:|---:|---:|---:|---:|---|---|",
+            "| Pattern | p | Unseen, bp per trade before costs | Same trade at any time, bp | Trades | Unseen, bits | Search, bits | Start or stop | After costs |",
+            "|---|---:|---:|---:|---:|---:|---:|---|---|",
         ]
         for r in rows:
             lines.append(
-                f"| {r['pattern']} | {r['p_null']} | {r['bp']} | {r['trades']} | {r['unseen_bits']} | {r['search_bits']} | "
+                f"| {r['pattern']} | {r['p_null']} | {r['bp']} | {r['any_time']} | {r['trades']} | {r['unseen_bits']} | {r['search_bits']} | "
                 f"{r['break_date']} | {r['tradeable']} |"
             )
     else:
@@ -173,14 +174,15 @@ def render_html(
             trs.append(
                 "<tr>"
                 f"<td>{esc(r['pattern'])}</td>"
-                + "".join(f"<td class='num'>{esc(r[k])}</td>" for k in ("p_null", "bp", "trades", "unseen_bits", "search_bits")) +
+                + "".join(f"<td class='num'>{esc(r[k])}</td>" for k in ("p_null", "bp", "any_time", "trades", "unseen_bits", "search_bits")) +
                 f"<td>{esc(r['break_date'])}</td>"
                 f"<td>{esc(r['tradeable'])}</td>"
                 "</tr>"
             )
         mech_html = (
             "<table><thead><tr>"
-            "<th>Pattern</th><th class='num'>p</th><th class='num'>Unseen, bp per trade before costs</th><th class='num'>Trades</th>"
+            "<th>Pattern</th><th class='num'>p</th><th class='num'>Unseen, bp per trade before costs</th>"
+            "<th class='num'>Same trade at any time, bp</th><th class='num'>Trades</th>"
             "<th class='num'>Unseen, bits</th><th class='num'>Search, bits</th><th>Start or stop</th><th>After costs</th>"
             "</tr></thead><tbody>" + "".join(trs) + "</tbody></table>"
         )

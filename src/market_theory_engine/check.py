@@ -338,6 +338,7 @@ def verdicts(res: dict) -> list[dict]:
             "gain_bits_unseen": _num(c.get("G_confirm")),
             "p_unseen": _num(c.get("p_confirm")),
             "bp_unseen": _num(q.get("bp_per_trade")),
+            "bp_any_time": _num(q.get("bp_any_time")),
             "trades_unseen": q.get("trades"),
         })
     return out

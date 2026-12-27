@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.4.3-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.4.4-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Find the market patterns that survive a fair test. Date when they start or stop.**
 
@@ -101,7 +101,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # market-theory-engine 1.4.3
+mte --version    # market-theory-engine 1.4.4
 ```
 
 ## Quick start
@@ -120,7 +120,7 @@ mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 The report is short (made-up market with a rise at 09:00 UTC):
 
 ```text
-mte 1.4.3 check | five
+mte 1.4.4 check | five
 
 data       2025-01-01 .. 2025-03-06 23:55, 18,720 5-minute bars
 test       search to 2025-02-13 08:00, confirm on the unseen rest
@@ -128,7 +128,7 @@ test       search to 2025-02-13 08:00, confirm on the unseen rest
 PATTERNS   1 confirmed
   1  Every day at 09:00 UTC: price tends to rise over the next 15 minutes
      p < 1e-06 | unseen +51.3 bits
-     5 bp cost: TRADEABLE, net 41.19 [36.63, 46.09] bp per trade, 10 trades, break-even 46.19 bp
+     5 bp cost: TRADEABLE, net 41.19 [35.64, 47.16] bp per trade, 10 trades, break-even 46.19 bp
   holdout  2025-03-07 .. 2025-03-16, 2,880 bars, not used by the search
 
 RISK       15,840 bars forecast from the past only
@@ -202,7 +202,7 @@ You can also browse the server's tools, check its quality score, or test it onli
 
 ### Real vs tradeable (off by default)
 
-A statistical pass does not guarantee a pattern clears trading costs. `mte.tradeable()` (or `mte check --cost-bp X --holdout-days H`, and the optional `cost_bp` / `holdout_days` arguments on MCP `mte_check` / `mte_check_file`) scores net basis points per firing **strictly on fresh holdout bars** after the scan window ends (`holdout_from > result["world_meta"]["end"]`). Without a fresh holdout, the verdict is always `NOT ASSESSED` (with same-window numbers stored only under `same_window`), preventing selection bias on the confirmation third. Supports flat or per-bar cost schedules, `fill="open"` (to test opening-gap effects), `force_offset`, and bootstrap or Student-t confidence intervals.
+A statistical pass does not guarantee a pattern clears trading costs. `mte.tradeable()` (or `mte check --cost-bp X --holdout-days H`, and the optional `cost_bp` / `holdout_days` arguments on MCP `mte_check` / `mte_check_file`) scores net basis points per firing **strictly on fresh holdout bars** after the scan window ends (`holdout_from > result["world_meta"]["end"]`). Without a fresh holdout, the verdict is always `NOT ASSESSED` (with same-window numbers stored only under `same_window`), preventing selection bias on the confirmation third. Supports flat or per-bar cost schedules, `fill="open"` (to test opening-gap effects), `force_offset`, and three 95% intervals: blocks of days (`interval="bootstrap"`, the default), `"independent"` (the default up to 1.4.3) and Student-t (`"t"`).
 
 ### Input data
 

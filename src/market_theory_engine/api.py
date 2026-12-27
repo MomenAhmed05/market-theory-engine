@@ -13,7 +13,7 @@ from .config import DEFAULT_DAYS, DEFAULT_FAMILIES, EngineConfig, MIN_DAYS, _Def
 from .parallel import cores, one_blas_thread
 from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.4.3"
+__version__ = "1.4.4"
 __all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
 # Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly

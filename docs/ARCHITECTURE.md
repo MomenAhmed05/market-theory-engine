@@ -113,4 +113,4 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 
 ## 7. Test after costs (`tradeable.py`)
 
-`tradeable()` takes the rules of a scan and trades them on days after the end of that scan. Entry follows the signal, your round-trip cost is taken off each trade, and whole days are drawn again for the 95% interval. TRADEABLE needs an interval above zero; exact rules must also still earn when the entry is one bar later. Without new days the answer is NOT ASSESSED. The engine tests single patterns. It does not build a portfolio.
+`tradeable()` takes the rules of a scan and trades them on days after the end of that scan. Entry follows the signal, your round-trip cost is taken off each trade, and whole blocks of days are drawn again for the 95% interval (one day when every trade closes within a day, else two holding times and at least 5 days). Trades in fewer than two blocks give no interval and the answer UNDETERMINED. TRADEABLE needs an interval above zero; exact rules must also still earn when the entry is one bar later. Without new days the answer is NOT ASSESSED. The engine tests single patterns. It does not build a portfolio.

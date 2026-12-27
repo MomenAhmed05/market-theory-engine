@@ -966,7 +966,7 @@ class ExactScanner(MoreMixin):
         t, i = t[k], i[k]
         sg = c.sign * (e[k] if e is not None else 1.0)
         if not t.size:
-            return {"trades": 0, "bp_per_trade": None, "trades_per_day": 0.0}
+            return {"trades": 0, "bp_per_trade": None, "bp_any_time": None, "trades_per_day": 0.0}
         if "RAW" not in self._C:
             self._C["RAW"] = _cum(outright_returns(self.P))
         C = self._C["RAW"]
@@ -974,7 +974,9 @@ class ExactScanner(MoreMixin):
         d = t // b - d0
         n, g = np.bincount(d, minlength=d1 - d0), np.bincount(d, x, minlength=d1 - d0)
         mu = float(x.mean())
-        return {"trades": int(t.size), "bp_per_trade": mu, "se_bp": float(np.sqrt(((g - mu * n) ** 2).sum()) / n.sum()),
+        bars = int(np.isfinite(self.P.r[d0 * b:d1 * b]).sum())                      # the same trade at any time: average move of all bars
+        drift = float((C[d1 * b] - C[d0 * b]).sum()) / max(1, bars) * w * float(np.mean(sg))
+        return {"trades": int(t.size), "bp_per_trade": mu, "bp_any_time": drift, "se_bp": float(np.sqrt(((g - mu * n) ** 2).sum()) / n.sum()),
                 "trades_per_day": float(t.size / max(1, d1 - d0))}
 
     # -- run ----------------------------------------------------------------
