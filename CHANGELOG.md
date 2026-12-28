@@ -5,16 +5,16 @@
 The answer after costs is more careful with few trades, and a profit per trade is shown beside the profit of the same trade at any time. The search and the forecasts do not change.
 
 ### Fixed
-- **`tradeable()` was a little too optimistic with few trades.** Its 95% range was too narrow in short test windows. On rules without profit, the wrong answer TRADEABLE came in 6.1% of made-up worlds with one trade a day over 10 days, in place of about 2.5%; now 3.4%. From 60 days on almost nothing changes (3.2% before, 2.8% now). The range now draws blocks of days again and is wider when there are few of them.
-- **One single trade could be TRADEABLE.** Its range had no width. Now trades in fewer than two blocks of days give no range and the answer UNDETERMINED.
+- **`tradeable()` was too optimistic in some cases.** Its 95% range treated days as independent and was too narrow in short test windows. On rules without profit, the wrong answer TRADEABLE came in 4.6% of made-up worlds with one trade a day over 10 days, and in 6.9% when the profit of one day follows the day before (link of 0.3). About 2.5% is expected. Now it is 2.4% and 3.7%, and at most 3.7% in 26 kinds of worlds. With one trade a day over 60 days or more almost nothing changes (3.2% before, 2.8% now).
+- **How it works now:** the profit of each trade is split over the trading days on which it is open, and random blocks of days are drawn again.
+- **One single trade could be TRADEABLE.** Its range had no width. Now a single trade, or trades on fewer than two days, give no range and the answer UNDETERMINED.
 
 ### New
 - **"The same trade at any time":** `mte check`, `mte scan` and the reports show this number beside the profit per trade on unseen data. In a rising market every buyer earns, and this number shows how much. In the results it is `bp_any_time`.
-- **`interval="independent"`** in `tradeable()` gives the range of version 1.4.3. The new field `block_days` shows the length of a block.
+- **`interval="independent"`** in `tradeable()` gives the range of version 1.4.3. The new field `block_days` shows the mean length of a block.
 
 ### Good to know
-- With few trades, some rules that were TRADEABLE are now UNDETERMINED. A real profit is found in 65% of the worlds with 10 days (77% before) and in 77% with 60 days (79% before). A longer test window helps: use `--holdout-days 60` or more when you have the data.
-- When the profit of one day follows the day before (link of 0.3), about 8% of the answers TRADEABLE are still wrong.
+- Some rules that were TRADEABLE are now UNDETERMINED. A real profit is found in 63% of the worlds with 10 days (76% before), in 78% with 60 days (80% before) and in 59% with days linked by 0.3 (72% before). A longer test window helps: use `--holdout-days 60` or more when you have the data.
 - The benchmark page has the hourly stock result by year. The lead over LightGBM is uneven: 0.31 bits per bar in 2008, 0.04 to 0.05 from 2010 to 2015.
 
 ## 1.4.3

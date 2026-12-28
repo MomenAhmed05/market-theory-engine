@@ -218,26 +218,28 @@ Pooled lead across all 128 worlds (95% CI): `+0.0115 [+0.0098, +0.0133]` vs Ligh
 
 **Known limit: wide quotes.** When the closing price jumps between bid and ask, the return of one bar is partly undone by the next bar. This is real in the price table, but nobody can trade it. On random hourly prices with a spread of 30 bp the scan reports rules in 9 of 10 worlds. All 12 rules carry a warning ("entered one bar later, ...% of the profit is left"). With a spread of 10 bp or none there is no rule in 20 worlds. Use mid prices or longer bars when the spread is wide.
 
-**After costs: the answer TRADEABLE for rules without profit.** Up to version 1.4.3, the 95% range of `tradeable()` drew single trades (clock rules) or single days (all other rules) again. It was too narrow for short test windows. Now it draws blocks of days: one day when every trade closes within a day, else two holding times and at least 5 days. It is wider when there are few blocks. Below: 3,000 made-up worlds for each line; about 2.5% wrong answers are expected. "Finds" is how often a real profit of 2.8 simple standard errors gets the answer TRADEABLE.
+**After costs: the answer TRADEABLE for rules without profit.** Up to version 1.4.3, the 95% range of `tradeable()` drew single trades (clock rules) or single days (all other rules) again. It was a little too narrow for short test windows, and too narrow when the profit of one day follows the day before. Now the profit of each trade is split over the trading days on which it is open, and random blocks of days are drawn again (stationary bootstrap, Politis and Romano 1994). The mean block grows slowly with the number of days: about 1 day for 10 days, 2 for 60 and 3 for 250. Below: 3,000 made-up worlds for each line, drawn with random numbers that were not used to choose the method; about 2.5% wrong answers are expected. "Finds" is how often a real profit of 2.8 simple standard errors gets the answer TRADEABLE. "Old range" here draws single days.
 
 | Trades | Wrong, old range | Wrong, new range | Finds, old | Finds, new |
 |---|---:|---:|---:|---:|
-| 1 a day, 10 days | 6.1% | 3.4% | 77% | 65% |
-| 1 a day, 20 days | 3.8% | 3.0% | 79% | 74% |
-| 1 a day, 30 days | 3.8% | 3.1% | 77% | 74% |
-| 1 a day, 60 days | 3.2% | 2.8% | 79% | 77% |
-| 1 a day, 250 days | 2.6% | 2.5% | 80% | 79% |
-| 1 a week, 26 weeks | 3.6% | 2.4% | 79% | 74% |
-| 1 a week, 52 weeks | 2.7% | 2.3% | 78% | 76% |
-| every 65 minutes, open 2 hours, 30 days | 3.0% | 2.1% | 56% | 52% |
-| every 65 minutes, open 2 hours, 120 days | 2.8% | 2.7% | 55% | 54% |
-| 6 a day that overlap, 120 days | 4.0% | 3.8% | 44% | 44% |
-| open 5 days, one at a time, 500 days | 3.0% | 2.9% | 80% | 78% |
-| 1 a day, busy and quiet times, 250 days | 2.6% | 2.5% | 78% | 78% |
-| 1 a day, each day linked to the last by 0.1, 250 days | 4.4% | 4.2% | 77% | 77% |
-| 1 a day, linked by 0.3, 250 days | 8.3% | 8.1% | 73% | 73% |
+| 1 a day, 10 days | 4.6% | 2.4% | 76% | 63% |
+| 1 a day, 20 days | 3.8% | 2.9% | 76% | 70% |
+| 1 a day, 30 days | 3.6% | 2.7% | 77% | 72% |
+| 1 a day, 60 days | 3.2% | 2.8% | 80% | 78% |
+| 1 a day, 250 days | 3.0% | 3.1% | 80% | 79% |
+| 1 a week, 26 weeks | 3.7% | 2.9% | 77% | 73% |
+| 1 a week, 52 weeks | 3.2% | 2.9% | 78% | 77% |
+| every 65 minutes, open 2 hours, 30 days | 2.9% | 2.1% | 56% | 49% |
+| every 65 minutes, open 2 hours, 120 days | 3.5% | 3.1% | 54% | 52% |
+| 6 a day that overlap, 120 days | 3.7% | 2.4% | 44% | 37% |
+| open 5 days, one at a time, 500 days | 2.9% | 2.6% | 79% | 79% |
+| open 2 days, may overlap, 60 days | 7.0% | 2.9% | 75% | 60% |
+| open 5 days, may overlap, 60 days | 15.0% | 2.6% | 66% | 33% |
+| 1 a day, busy and quiet times, 250 days | 3.4% | 3.3% | 80% | 80% |
+| 1 a day, each day linked to the last by 0.1, 250 days | 3.3% | 2.7% | 78% | 73% |
+| 1 a day, linked by 0.3, 250 days | 6.9% | 3.7% | 72% | 59% |
 
-All lines are for one market. The largest gain is at 10 days: 6.1% wrong answers become 3.4%, and the finds fall from 77% to 65%. When the profit of one day follows the day before (link of 0.3), 8% of the answers are still wrong. The search for patterns itself is not changed.
+All lines are for one market. Highest wrong share with the new range: 3.7% here, and 3.7% in all 26 cases that we ran (the other 10 have many markets, which this version does not take). The largest change is for trades of 5 days that may overlap: 15.0% wrong answers become 2.6%, and the finds fall from 66% to 33%. The two lines "may overlap" are a stress test: the search waits until a trade of several days is closed before it opens the next one. With days linked by 0.3, 6.9% wrong answers become 3.7%, and the finds fall from 72% to 59%. The shares move by about 0.3 to 0.4 points with other random numbers, and sometimes more: in earlier runs the first line gave 5.4% to 6.1% with the old range and 3.1% with the new one. We compared 13 methods before this choice. The chosen one missed one of four limits that we had written down before the last test: it finds 12 points less than the block rule that we had built first when days are linked by 0.3, and we had allowed 8. The search for patterns itself is not changed.
 
 ---
 

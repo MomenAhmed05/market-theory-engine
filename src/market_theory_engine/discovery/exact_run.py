@@ -116,6 +116,8 @@ def trade_items(P: exact.Panel, items: list[dict], cfg: EngineConfig, cost_bp: f
     """
     sc = exact.ExactScanner(P, cfg)
     C = exact._cum(exact.outright_returns(P))
+    has_price = np.isfinite(P.r).any(1)
+    live, live_day = np.r_[0, np.cumsum(has_price)], has_price[:P.nd * P.bpd].reshape(P.nd, P.bpd).any(1)
     out = []
     for j, it in enumerate(items):
         c = exact.rule_from_item(it)
@@ -165,9 +167,11 @@ def trade_items(P: exact.Panel, items: list[dict], cfg: EngineConfig, cost_bp: f
             nl = float((late - cost).mean())
         L = {}
         if interval == "bootstrap":
-            hold = -(-w // P.bpd)                                                           # days a trade is open, rounded up
-            lo, hi, L["block_days"] = blocks.block_range(g - cost, day, hold, n_boot, seed + j)
-            glo, ghi, _ = blocks.block_range(g, day, hold, n_boot, seed + j)
+            d_, k_, p_, s_ = blocks.split_days(t + lag, t + lag + w, i, sg, C, live, P.bpd)
+            if gap_bp is not None:                                                          # entry at the open: the gap is not earned
+                p_[:t.size] -= sg * gap0                                                    # the first day of each trade comes first
+            q = blocks.trade_range(d_, k_, p_, s_, cost, n_boot, seed + j, live_day)
+            (lo, hi), (glo, ghi), L["block_days"] = q["net"], q["gross"], q["block_days"]
         elif np.unique(day).size < 2:
             lo = hi = glo = ghi = None
         elif interval == "t":

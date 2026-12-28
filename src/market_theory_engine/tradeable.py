@@ -357,6 +357,7 @@ def _score_firings(idx, prep, n, cut_idx, r_bp, gap_bp=None, force_offset=None, 
     unseen = {0: [], 1: []}
     u_starts = {0: [], 1: []}
     u_ends = {0: [], 1: []}
+    u_bars = {0: [], 1: []}                                # profit of each bar of each trade, before costs
     for t_raw in idx:
         t = int(t_raw)
         info = prep(t)
@@ -378,6 +379,9 @@ def _score_firings(idx, prep, n, cut_idx, r_bp, gap_bp=None, force_offset=None, 
                 g = float(sign * (np.dot(seg, weights) - weights[0] * gap_bp[start]))
             else:
                 g = float(sign * np.dot(seg, weights))
+            bars = sign * seg * weights
+            if gap_bp is not None:
+                bars[0] -= sign * weights[0] * gap_bp[start]
             if t < cut_idx:
                 if end <= cut_idx and sign_end <= cut_idx:
                     search[off].append(g)
@@ -385,6 +389,7 @@ def _score_firings(idx, prep, n, cut_idx, r_bp, gap_bp=None, force_offset=None, 
                 unseen[off].append(g)
                 u_starts[off].append(start)
                 u_ends[off].append(end - 1)
+                u_bars[off].append(bars)
     means = {}
     for off in (0, 1):
         arr = np.asarray(search[off], dtype=float)
@@ -401,17 +406,21 @@ def _score_firings(idx, prep, n, cut_idx, r_bp, gap_bp=None, force_offset=None, 
         len(search[best]),
         np.asarray(u_starts[best], dtype=np.int64),
         np.asarray(u_ends[best], dtype=np.int64),
+        u_bars[best],
     )
 
 
-def _bootstrap_verdict(g, cost_bp, n_boot=BOOT_N, seed=BOOT_SEED, cost_firing=None, interval="bootstrap", day=None, hold_days=1):
-    """Mean trade before and after cost with 95% ranges. ``day``: number of the trading day on which each trade starts."""
+def _bootstrap_verdict(g, cost_bp, n_boot=BOOT_N, seed=BOOT_SEED, cost_firing=None, interval="bootstrap", parts=None):
+    """Mean trade before and after cost with 95% ranges.
+
+    ``parts``: (day, trade, profit, share) of the parts of the trades, one part for each day or bar. Without it, every trade is one day."""
     blocks.check_method(interval)
     g = np.asarray(g, dtype=float)
-    m = np.isfinite(g)
-    day = np.arange(g.size) if day is None else np.asarray(day)
-    cf = None if cost_firing is None else np.asarray(cost_firing, dtype=float)[m]
-    g, day = g[m], day[m]
+    cf = None if cost_firing is None else np.asarray(cost_firing, dtype=float)
+    if parts is None:
+        m = np.isfinite(g)
+        g, cf = g[m], None if cf is None else cf[m]
+        parts = np.arange(g.size), np.arange(g.size), g, np.ones(g.size)
     n = int(g.size)
     if n == 0:
         return {
@@ -422,9 +431,8 @@ def _bootstrap_verdict(g, cost_bp, n_boot=BOOT_N, seed=BOOT_SEED, cost_firing=No
     gross, net = float(g.mean()), float(net_arr.mean())
     extra = {} if cf is None else {"cost_bp_mean": float(cf.mean()), "cost_bp_min": float(cf.min()), "cost_bp_max": float(cf.max())}
     if interval == "bootstrap":
-        lo, hi, L = blocks.block_range(net_arr, day, hold_days, n_boot, seed)
-        glo, ghi, _ = blocks.block_range(g, day, hold_days, n_boot, seed)
-        extra["block_days"] = L
+        r = blocks.trade_range(*parts, float(cost_bp) if cf is None else cf, n_boot, seed)
+        (lo, hi), (glo, ghi), extra["block_days"] = r["net"], r["gross"], r["block_days"]
     elif n < 2:
         lo = hi = glo = ghi = None
     elif interval == "t":
@@ -484,14 +492,18 @@ def _score_item(
         idx, prep = _clock_ret_program(item, ts, n, r_bp)
     else:
         raise _NotComputable(f"not computable for this family ({fam}); {_SUPPORTED}")
-    best, gross, n_search, starts, ends = _score_firings(
+    best, gross, n_search, starts, ends, bars = _score_firings(
         idx, prep, n, cut_idx, r_bp, gap_bp=gap_bp, force_offset=force_offset, holdout_idx=holdout_idx,
     )
     bar_day = np.unique(ts.normalize().asi8, return_inverse=True)[1]                 # number of the trading day of each bar
-    longer = ends - starts + 1 > np.bincount(bar_day).max()                          # open for more bars than one day has
-    hold_days = int((bar_day[ends] - bar_day[starts])[longer].max()) + 1 if longer.any() else 1
+    parts = None
+    if bars:
+        m = np.array([b.size for b in bars])
+        trade = np.repeat(np.arange(m.size), m)
+        at = np.concatenate([np.arange(a, a + k) for a, k in zip(starts, m)])
+        parts = bar_day[at], trade, np.concatenate(bars), 1.0 / m[trade]
     firing_cost = None if cost_vec is None else 0.5 * (cost_vec[starts] + cost_vec[ends]) if starts.size else np.zeros(0)
-    stats = _bootstrap_verdict(gross, cost, cost_firing=firing_cost, interval=interval, day=bar_day[starts], hold_days=hold_days)
+    stats = _bootstrap_verdict(gross, cost, cost_firing=firing_cost, interval=interval, parts=parts)
     rec = {
         "program": _jsonable(item.get("actor") if item.get("actor") is not None else item.get("program")),
         "computable": True, "reason": None, "align_offset": int(best),
@@ -546,7 +558,7 @@ def _tradeable_exact(
     data, result, cost: float, days, holdout_from,
     *, cost_vec=None, gap_bp=None, force_offset=None, interval: str = "bootstrap", frame_ts=None,
 ) -> list[dict]:
-    """Exact rules: profit per trade after cost. The interval draws whole blocks of days again (blocks.py)."""
+    """Exact rules: profit per trade after cost. The interval draws random blocks of days again (blocks.py)."""
     from .config import EngineConfig
     from .discovery import exact_run
 
