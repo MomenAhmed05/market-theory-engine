@@ -1,6 +1,6 @@
 # Benchmarks (v1.4 and v1.5)
 
-Every number below was measured with **Market Theory Engine 1.4**, or with a part of 1.3 that 1.4 did not change; those parts are marked "same as v1.3". Results of 1.5.0 are named: sections 7, 12 and 14. On files without a split the forecasts and the search of 1.5.0 give the same numbers as 1.4.4. Forecasts use the past only. For the closed exam, the noise worlds and the other made-up worlds, the rules were fixed before the data was scored. **The real markets are different:** the 15 markets of sections 1 and 3 and the 40 US stocks were known while v1.3 and v1.4 were built. They show how the models compare on the same bars, and they are not a test on closed years. Results on practice data are marked as practice. Losses are listed with the same space as wins.
+Every number below was measured with **Market Theory Engine 1.4**, or with a part of 1.3 that 1.4 did not change; those parts are marked "same as v1.3". Results of 1.5.0 are named: sections 7, 12 and 14. On round-the-clock files without a split the forecasts and the search of 1.5.0 give the same numbers as 1.4.4; on markets with opening hours the exact search of 1.5.0 finds more (section 14e). Forecasts use the past only. For the closed exam, the noise worlds and the other made-up worlds, the rules were fixed before the data was scored. **The real markets are different:** the 15 markets of sections 1 and 3 and the 40 US stocks were known while v1.3 and v1.4 were built. They show how the models compare on the same bars, and they are not a test on closed years. Results on practice data are marked as practice. Losses are listed with the same space as wins.
 
 The 15 chart cards in [`figures/`](figures) show the same results; card 15 lists all 15 comparisons.
 
@@ -492,7 +492,7 @@ Weak links are mostly missed, also at the first try: a link of 0.2 is already st
 
 ### 14d. Splits
 
-Real daily prices, unadjusted. The rule was chosen on 129 US stocks and then checked on 129 others: 268 of 346 splits found, and 1 of 417 other moves of 1.4 times or more taken for a split. On 26 coins (up to June 2023, bars of 5 minutes to 1 day) with 96 moves above 40%, no real move was taken out. The missed splits stay in the returns, as before.
+Real daily prices, unadjusted. The rule was chosen on 129 US stocks and then checked on 129 others: 268 of 346 splits found, and 1 of 417 other moves of 1.4 times or more taken for a split. On 26 coins (up to June 2023, bars of 5 minutes to 1 day) with 96 moves above 40%, no real move was taken out. The missed splits stay in the returns, as before. **Reverse splits** (fewer shares, a higher price) are mostly missed: such stocks have often made very large moves shortly before, and then the engine cannot tell a split from a real move. `--splits drop` also takes out the moves that are only named as a possible split.
 
 ### 14e. Markets with opening hours
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Market Theory Engine 1.4 is organized as a modular, zero-global-state, in-memory Python package (`src/market_theory_engine/`). Every forecasting and discovery step is strictly **prequential**: any parameter applied to month `b` is fitted on months `< b` only, and return forecasts never use contemporaneous order flow from the same bar.
+Market Theory Engine 1.5 is organized as a modular, zero-global-state, in-memory Python package (`src/market_theory_engine/`). Every forecasting and discovery step is strictly **prequential**: any parameter applied to month `b` is fitted on months `< b` only, and return forecasts never use contemporaneous order flow from the same bar.
 
 ## Package layout
 
@@ -40,7 +40,7 @@ src/market_theory_engine/
     oov.py               Self-calibrating 4-head LightGBM out-of-vocabulary family (zero external pool)
     echo.py              Which confirmed rules are only echoes of a stronger one, or true only against the forecast
     exact.py             Exact search: one evidence number per day, exact test that flips whole days
-    exact_more.py        Clock times and calendar days crossed with an earlier move, positions in proportion to a move
+    exact_more.py        Clock times and calendar days crossed with an earlier move
     exact_run.py         Entry points of the exact search behind scan, date and tradeable
   panel/
     unwind.py            Bayesian multi-day forced-unwind detector + vectorized LOO-direction reversion classifier
@@ -54,7 +54,7 @@ Input tables (`DataFrame`, `.parquet`, or `.csv`) are standardized into an immut
 
 - **Intraday bars (`5m`, `15m`, `60m`, `240m`):** placed on a 5-minute UTC grid of complete days (`288` slots/day) with local time-of-day indices precomputed for `UTC`, `America/New_York`, and `Europe/London` (including daylight saving transitions). Returns are coded only when the previous bar is exactly one native step earlier; missing bars drop out without imputation.
 - **Daily or coarser bars (`>= 1d`):** kept natively on their bar index without expanding onto a 5-minute grid, using an adaptive minimum warm-up (`60` bars).
-- **Share splits:** a jump of the close near a usual split ratio counts as a split only when the opening price already shows it, the range of the bar is normal and the volume fits. Then the ratio is taken out of the return of that bar, prices stay as they are, and the notes name it. A table without open, high, low and volume cannot show this, so there only 7 to 1 and more is taken out.
+- **Share splits:** a jump of the close near a usual split ratio counts as a split only when the opening price already shows it, the range of the bar is normal and the volume fits. Then the ratio is taken out of the return of that bar, prices stay as they are, and the notes name it. Splits that miss one of these signs stay in; most reverse splits are among them. A table without open, high, low and volume cannot show this, so there only 7 to 1 and more is taken out.
 - **Coverage:** the normal week of the market (which times of which weekday have bars) is learned from the table. The report counts the days and bars that are missing against it.
 
 ## 2. Causal baseline ladder & variance forecasting (`baseline/`)
@@ -93,7 +93,7 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 | `CLOCK-FLOC` | Same clocks on `K=6` Fourier-detrended flow residuals | Order-flow location | 1–6 bars |
 | `CLOCK-RET` | Clock slot + sign of trailing return | Return or flow continuation/reversal | inside/after slot |
 | `PERIODIC` | Cycle period `1h–48h` (without cycles that meet 12 times of day or fewer) | Return, volatility, or flow | 1–6 bars |
-| `STATE-X` | Trailing return, 1-day high/low break, flow EMA, round price level, vol regime, MA gap, lagged shocks (with HAC screening + flow/vol/constant rivals) | Return, signed reversal, flow, or volatility | 3–72 bars |
+| `STATE-X` | Trailing return, 1-day high/low break, flow EMA, round price level, vol regime, MA gap, lagged shocks, own `x_` columns (with HAC screening + flow/vol/constant rivals) | Return, signed reversal, flow, or volatility | 3–72 bars |
 | `DATED` | `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` column | Return location **or volatility (`VOL`)** | 6–48 bars |
 | `OOV` *(opt-in)* | Self-calibrating 4-head LightGBM (`loc`, `loc6`, `abs`, `flow`) distilled into top-K multi-block threshold rules (depth 1–2, optional sign feature) | Return, volatility, or flow | 1–24 bars |
 
@@ -101,7 +101,7 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 
 - **Search (first 2/3 of window):** each family runs its full search on shifted/rotated null copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for episode confirmation). Sequential Besag-Clifford early stopping controls family-wise error at `alpha / n_families` (`0.01` total), with an exact full-draw fallback if a GPD tail fit becomes overly heavy-tailed (`shape > 0.30`).
 - **Confirmation (unseen last 1/3):** every candidate accepted in the search third is refitted on the unseen last third and must achieve: (1) positive confirmation gain, (2) confirmation null `p <= alpha / n_candidates`, and (3) positive gain in **both halves** of the confirmation third. Overlapping accepted programs (`> 50%` episode overlap) are deduplicated in descending gain order.
-- **Echoes (`discovery/echo.py`):** strongest rule first, the effect of the rules that stand on their own (their bars, the level they move, and for a cycle the whole period) is fitted on earlier months and taken out; each later rule is scored again on the unseen last third. A rule that keeps less than half of its strength is an `echo` of its main rule. It stays in `accepted` and is not counted as a pattern. A price rule that holds against the forecast but not in the returns gets `forecast_only` and is set aside.
+- **Echoes & return check (`discovery/echo.py`):** folds weaker shadow copies under their main rule and sets aside price rules that hold only against the forecast (details below).
 - **Self-calibrating OOV (`--oov`):** fits its 4 LightGBM heads on residualized features (excluding own-volatility leakage for `abs`) over the first 2/3, distills multi-block threshold rules (`>= 2` blocks), evaluates them on the unseen last 1/3 with a 249-draw circular shift null (`alpha = 0.05/4`) and an episode-backed two-half gate check, requiring zero external reference pool and zero abstention.
 
 **Exact search (new in 1.4; `exact=True` on 5- to 30-minute bars, always on from bars of one hour).** It asks more questions: clock times and calendar days crossed with an earlier move, extreme moves and first breaks. One rule gets one evidence number for each day. The test turns the sign of whole days at random, so trades of the same day do not count twice. The first two thirds of the days propose rules, and the last third confirms them. The budget for false claims (0.001) covers all candidates of all questions together.
@@ -112,7 +112,7 @@ One strong pattern makes other statements true as well. After the confirmation, 
 
 ### Own columns (`leaks.py`, `repeat.py`)
 
-Columns that start with `x_` enter the search as states. `hygiene` looks at the finished table: exact traces of a computation over all rows, and the shape of the link with later moves. `check_causal` runs the user's own function on shortened tables and on tables with changed later rows, and compares the common rows. The search with the k-th different set of own columns on the same prices needs p values that are k times as small; the list of tries is a local file.
+Columns that start with `x_` enter every search as states (`STATE-X`); the exact search asks more questions about them. `hygiene` looks at the finished table: exact traces of a computation over all rows, and the shape of the link with later moves. `check_causal` runs the user's own function on shortened tables and on tables with changed later rows, and compares the common rows. The search with the k-th different set of own columns on the same prices needs p values that are k times as small; the list of tries is a local file.
 
 ## 4. Break dating (`discovery/dating.py`)
 

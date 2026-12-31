@@ -21,13 +21,13 @@ mte check BTCUSDT --start 2022-10-01 --end 2023-01-01     # download, test, prin
 
 Benchmark results are run by the author under pre-specified rules; [check the engine yourself](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/REPRODUCE.md). Research software, not investment advice. Note: the GARCH-t and HAR rivals in the 1.3.0 benchmarks were configured too weakly; all numbers below use repaired rivals ([details](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/BENCHMARKS.md#correction-of-the-130-benchmarks)).
 
-## Benchmarks vs competitors (v1.4)
+## Benchmarks vs competitors (v1.5)
 
 ![Overview](https://raw.githubusercontent.com/MomenAhmed05/market-theory-engine/main/docs/figures/01_overview.jpg)
 
-15 comparisons. "Same as v1.3" means that v1.4 left this part unchanged. Verdicts match the scorecard ([`docs/figures/15_scorecard.jpg`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/15_scorecard.jpg)).
+15 comparisons. Forecasts and the raw closed-exam search are unchanged from v1.4 ("same as v1.3" means v1.4 and v1.5 left that part unchanged); break dating and echo folding reflect v1.5.0. Verdicts match the scorecard ([`docs/figures/15_scorecard.jpg`](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/15_scorecard.jpg)).
 
-| Card | Comparison | Engine (v1.4) | v1.3 or best rival | Verdict |
+| Card | Comparison | Engine (v1.5) | v1.3 or best rival | Verdict |
 |---|------------|-----------------|------------|---------|
 | 2 | Return forecast, 5-minute bars (72 market-years) | best in **72 / 72**, proven on 15 of 15 markets | GARCH-t, HAR, LightGBM 0 / 72; v1.3 also 72 / 72 | **win** (higher score than v1.3 on 15 of 15 markets) |
 | 6 | Volatility forecast, 5-minute bars | best in **68 / 72** | GARCH-t 1, HAR 3, LightGBM 0; v1.3 64 / 72 | **win** |
@@ -75,9 +75,9 @@ Full tables, confidence intervals, and limits: [`docs/BENCHMARKS.md`](https://gi
 - **Outside its vocabulary** ([card 10](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/10_unknown_kinds.jpg)): LightGBM captured more patterns: 70 out of 117 versus 51 out of 116. `--oov` made a claim on 3 of 12 real-crypto control slices, so it failed its written check (at most 2). It stays opt-in.
 - **Synthetic generator** ([card 09](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/09_synthetic_generator.jpg)): a plain block bootstrap is better than all six models, the test stocks were used twice, and one-step prediction (TSTR loss 0.0100) trails GARCH-t (0.0023) and GJR-GARCH (0.0025).
 - **Limits for large losses:** at 5 and 15 minutes the forecast fails the strict value-at-risk test on all 15 markets since large losses appear in clusters. At 4 hours 10 of 15 pass. The rivals are close to this: GARCH-t passes on 1 market at 5 and 15 minutes, 4 at 60 minutes (engine 3) and 8 at 4 hours.
-- **Order-flow rules** are the weakest kind. In a test on new time of real coins most of the 14 main ones did not hold later, while all 8 main price rules did.
+- **Order-flow rules** are the weakest kind. In a test on later time of real coins (some of these markets had been looked at before) most of the 14 main ones did not hold later, while all 8 main price rules did.
 - **The leak guard sees only a part.** The test of the finished table finds few hidden leaks (46 of 270 in a blind test). `mte.check_causal` found all 270, but it needs the function that makes your column. Neither can see revised values or a wrong publication date.
-- **Splits:** about one split in five is still missed (268 of 346 found) and stays in the returns, as before. Most of them are named in a note.
+- **Splits:** about one split in five is still missed (268 of 346 found in a test on US stocks) and stays in the returns, as before. **Reverse splits** (fewer shares, a higher price) are mostly missed. About half of the missed ones are named in a note; `--splits drop` takes these out too.
 - **Bid prices:** a clock rule on bid prices can be only a wider spread. Two rules that earlier versions listed at the daily currency rollover are mostly this.
 - **The test after costs has limits:** it does not correct for many rules (with 10 rules without any profit, about 22% of scans show at least one false TRADEABLE), each new check is one more chance for a false result (`--plan-years` helps), a fixed cost is wrong when the spread widens at the time of the rule, and the default entry includes the opening gap (use `fill="open"`).
 
@@ -151,7 +151,7 @@ saved      mte_check_out: five.json, five_findings.json, five_card.png
 
 Tables may use commas, semicolons or tabs as delimiters, can contain standard column names (such as `Date`, `Adj Close`, `timestamp`, Unix times), and text numbers. The report lists every change made to your data on a `note` line.
 
-Every report starts with a `coverage` line: rows read, rows dropped and gaps. A share split in unadjusted prices is taken out of the return when price, range and volume all look like one; `--splits keep` or `--splits drop` changes that. A weaker copy of a rule is listed under it as an `echo` and is not counted as one more pattern. `mte check my_bars.parquet --power --cost-bp 10 --jobs 4` plants patterns of known size in copies of your data and reports the size that the search finds in 80% of them (slow).
+Every report starts with a `coverage` line: rows read, rows dropped and gaps. A share split in unadjusted prices is taken out of the return when price, range and volume all look like one; `--splits keep` or `--splits drop` changes that. A weaker copy of a rule is listed under it as an `echo` and is not counted as one more pattern. `mte check my_bars.parquet --power --cost-bp 10 --jobs 4` plants time-of-day and weekday patterns of known size in copies of your data and reports the size that the search finds in 80% of them (slow).
 
 ### Python
 
@@ -234,16 +234,16 @@ A pandas DataFrame, `.parquet`, or `.csv` file with one row per bar:
 | `flow` | no | signed order flow (e.g. `(2 * taker_buy_vol - vol) / vol`); omitted -> returns-only mode |
 | `open`, `high`, `low` | no | optional OHLC; enables causal Parkinson range volatility innovation when chosen by MDL |
 | `volume`, `oi` | no | optional volume (used by the forecast on bars of 5 minutes to 4 hours) and open interest; both are also used by the opt-in out-of-vocabulary family |
-| `x_NAME` | no | your own columns, for example news or positions: the value must be known at the close of its bar. Every scan searches for rules on them, warns when a column seems to know the future, and counts how many different columns you tried on the same prices |
+| `x_NAME` | no | your own columns, for example news or positions: the value must be known at the close of its bar. Every scan searches for rules on them (on bars shorter than one hour, `--exact` asks more questions), warns when a column seems to know the future, and counts how many different columns you tried on the same prices |
 | `caldays` | no | optional 0/1 flag marking custom scheduled event days (e.g. FOMC, earnings) for `DATED` |
 
-Bars must be 5 minutes or multiples of 5 minutes (`5m`, `15m`, `60m`, `240m`, `1d`) with at least 60 calendar days of history (daily bars: about one year). Missing bars are handled natively without imputation.
+Bars must be 5 minutes or a multiple of 5 minutes (for example `5m`, `15m`, `30m`, `60m`, `240m`, `1d`; shorter bars are joined to 5-minute bars) with at least 60 calendar days of history (daily bars: about one year). Missing bars are handled natively without imputation.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A["Input bars: ts, close; optional open/high/low, flow, volume, oi, caldays"] --> B["In-memory canonical grid (UTC epoch seconds, monthly blocks; native daily grid)"]
+    A["Input bars: ts, close; optional open/high/low, flow, volume, oi, caldays, own x_ columns"] --> B["In-memory canonical grid (UTC epoch seconds, monthly blocks; native daily grid)"]
     B --> C["Causal baseline ladder B*: shortest prequential code across B1MT, B1MG, and 2-component asymmetric B2C x UTC/NY/LON"]
     C --> H["forecast(): past-only Student-t density, averaged with the short and long memory model (daily bars: that model alone) + multi-step variance"]
     C -.->|"MTEGenV3"| S["Synthetic market generator: calibrated asymmetric volatility, tails & seasonality"]
@@ -262,7 +262,7 @@ flowchart TD
    - `CLOCK-LOC` / `CLOCK-FLOC`: fixed clock times on returns or Fourier-detrended order flow (all days or weekday/calendar masks).
    - `CLOCK-RET`: clock slot conditioned on the sign of the trailing return.
    - `PERIODIC`: non-diurnal cycles from 1 to 48 hours (without cycles that meet 12 times of day or fewer).
-   - `STATE-X`: past-only state thresholds (trailing returns, 1-day highs/lows, flow EMAs, round levels, volatility regimes, lagged shocks) screened with HAC variance and flow/volatility rivals.
+   - `STATE-X`: past-only state thresholds (trailing returns, 1-day highs/lows, flow EMAs, round levels, volatility regimes, lagged shocks, and your own `x_` columns) screened with HAC variance and flow/volatility rivals.
    - `DATED`: return location **or volatility (`VOL`)** on `FIRST_FRIDAY`, `LAST_BUSINESS_DAY`, or user-supplied `caldays` event flags.
    - **Exact search** (`exact=True`, `mte scan --exact`; always on from bars of one hour): clock times and calendar days crossed with an earlier move, extreme moves and first breaks. It has its own test (flipping the sign of whole days), and its own budget for false claims (0.001).
 4. **Sequential null calibration.** Every family re-runs its full search on shifted or rotated copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for confirmation) at `alpha = 0.01` split across families, with exact fallback when tail fits are heavy-tailed.
