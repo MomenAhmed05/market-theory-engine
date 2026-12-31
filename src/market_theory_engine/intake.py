@@ -20,6 +20,8 @@ MORE_CLOSE = ("closing price", "close price", "close_price", "closeprice", "px_l
               "settlement", "settlement price", "settle_price", "c", "adj close", "adj_close", "adjusted close", "value")
 NUMBERS = ("close", "ret", "open", "high", "low", "volume", "flow", "oi")
 SPLITS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100, 1000)
+LEFT_OUT = "The split is taken out of the return"
+KEPT = "It is kept; use adjusted prices if it is not real"
 _D3 = re.compile(r"^\s*(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4})")
 
 
@@ -109,8 +111,40 @@ def times(x: pd.Series, notes: list[str]) -> pd.Series:
     return x
 
 
-def prices(c: pd.Series, notes: list[str], when: pd.Series) -> pd.Series:
-    """Take out impossible prices and single broken prices; name jumps that look like a split."""
+def split_size(i: int, g: np.ndarray, wide: np.ndarray, gap: np.ndarray | None, span: np.ndarray | None, volume: np.ndarray | None) -> float | None:
+    """The size of the split behind move ``i``, or None when it can be a real move.
+
+    A split moves the price by a simple ratio and nothing else happens: the bar opens at the new price, its range is usual and,
+    counted in new shares, so is its volume. A crash close to 2 to 1 comes with a wide bar or 5 to 100 times the usual volume. A
+    table without open, high, low or volume cannot show this, so there only 7 to 1 and more is taken as a split. The limits
+    were chosen on real splits and crashes of 129 US stocks and checked on 129 others.
+    Only this bar and earlier ones are used, so a forecast never depends on later bars. All inputs are logs, except volume."""
+    past = np.flatnonzero(wide[:i] == wide[i])[-60:]                     # moves of the same kind: over a closed market, or not
+    x = abs(float(g[i]))
+    if past.size < 20 or x < np.log(1.4) or (np.abs(g[past]) > np.log(1.35)).any():
+        return None
+    sd = max(1.4826 * float(np.median(np.abs(g[past] - np.median(g[past])))), float(np.quantile(np.abs(g[past]), 0.9)) / 1.645, 5e-4)
+    q = min((1.5, *SPLITS), key=lambda k: abs(x - np.log(k)))
+    if sd > 0.06 or abs(x - np.log(q)) > 3.0 * sd:
+        return None
+    if gap is not None and np.isfinite(gap[i]) and abs(gap[i] * np.sign(g[i]) - np.log(q)) > 4.0 * sd:
+        return None
+    if span is not None and np.isfinite(span[i]) and span[i] > 4.0 * max(float(np.nanmedian(np.r_[span[past], 0.0])), 5e-4):
+        return None
+    usual = float(np.nanmedian(np.r_[volume[past], 0.0])) if volume is not None else 0.0
+    seen = usual > 0 and np.isfinite(volume[i]) and volume[i] > 0
+    if seen and volume[i] * np.exp(g[i]) > 2.5 * usual:
+        return None
+    full = seen and gap is not None and span is not None and np.isfinite(gap[i]) and np.isfinite(span[i])
+    return float(q) if full or q >= 7 else None
+
+
+def prices(c: pd.Series, notes: list[str], when: pd.Series, more: pd.DataFrame | None = None, own_ret: bool = False,
+           splits: list | None = None) -> pd.Series:
+    """Take out impossible prices and single broken prices; find splits and name other large jumps.
+
+    Prices stay as they are at a split. ``splits`` collects (time, ratio of the price, sure or only possible).
+    ``more``: open, high, low and volume, as far as the table has them. ``own_ret``: the table has its own returns."""
     v = c.to_numpy(dtype=float).copy()
     day = lambda i: str(pd.Timestamp(when.iloc[i]))[:16]
     zero = np.isfinite(v) & (v <= 0)
@@ -129,11 +163,37 @@ def prices(c: pd.Series, notes: list[str], when: pd.Series) -> pd.Series:
             v[k[spike]] = np.nan
             k = np.delete(k, spike)
             g = np.diff(np.log(v[k]))
-        for i in np.flatnonzero(np.abs(g) > np.log(1.85))[:5]:
+        big = np.flatnonzero(np.abs(g) > np.log(1.4))
+        if big.size:
+            dt = np.diff(pd.DatetimeIndex(when.iloc[k]).as_unit("s").asi8)
+            wide = dt > 1.5 * np.median(dt)
+            col = lambda x: None if more is None or x not in more else more[x].to_numpy(dtype=float)[k]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                gap = None if col("open") is None else np.log(col("open"))[1:] - np.log(v[k])[:-1]
+                span = None if col("high") is None or col("low") is None else (np.log(col("high")) - np.log(col("low")))[1:]
+            vol = None if col("volume") is None else col("volume")[1:]
+        said = 0
+        for i in big:
             f = float(np.exp(abs(g[i])))
-            near = min(SPLITS, key=lambda q: abs(np.log(f / q)))
-            what = f"close to {near} to 1, maybe a split" if abs(np.log(f / near)) < 0.06 else "check it"
-            notes.append(f"the price {'rises' if g[i] > 0 else 'falls'} by a factor of {f:.3g} at {day(k[i + 1])}: {what}. It is kept; use adjusted prices if it is not real")
+            q = split_size(int(i), g, wide, gap, span, vol)
+            near = min((1.5, *SPLITS), key=lambda z: abs(np.log(f / z)))
+            maybe = abs(np.log(f / near)) < 0.06
+            if q is None and f <= 1.85 and not (near == 1.5 and abs(np.log(f / 1.5)) < 0.03):
+                continue
+            said += 1
+            if splits is not None and not own_ret and (q is not None or maybe):
+                z = q or near
+                splits.append((str(pd.Timestamp(when.iloc[k[i + 1]])), float(z if g[i] > 0 else 1.0 / z), q is not None))
+            word = f"the price {'rises' if g[i] > 0 else 'falls'} by a factor of {f:.3g} at {day(k[i + 1])}"
+            size = "3 to 2" if (q or near) == 1.5 else f"{q or near:g} to 1"
+            if q is None:
+                text = f"{word}: {f'close to {size}, maybe a split' if maybe else 'check it'}. {KEPT}"
+            elif own_ret:
+                text = f"{word}: a split of {size}. The table has its own returns, and they are used as they are"
+            else:
+                text = f"{word}: a split of {size}. {LEFT_OUT}"
+            if said <= 5:
+                notes.append(text)
     return pd.Series(v, index=c.index)
 
 
@@ -142,6 +202,7 @@ def tidy(df: pd.DataFrame, notes: list[str] | None = None) -> pd.DataFrame:
     if "notes" in df.attrs:                                    # already done
         return df.copy()
     notes = list(notes or [])
+    rows, splits = len(df), []
     df = df.copy()
     low = {str(c).strip().lower(): c for c in df.columns}
     if not any(k in low for k in TIME_NAMES):
@@ -178,10 +239,12 @@ def tidy(df: pd.DataFrame, notes: list[str] | None = None) -> pd.DataFrame:
         w = pd.to_datetime(df[t], utc=True, errors="coerce")
         if w.notna().all():
             o = np.argsort(w.to_numpy(), kind="stable")
-            v = prices(df[low["close"]].iloc[o], notes, w.iloc[o])
+            more = pd.DataFrame({x: pd.to_numeric(df[low[x]], errors="coerce").to_numpy(dtype=float)[o]
+                                 for x in ("open", "high", "low", "volume") if x in low and low[x] in df.columns})
+            v = prices(df[low["close"]].iloc[o], notes, w.iloc[o], more, "ret" in low, splits)
             if not np.array_equal(v.to_numpy(), df[low["close"]].iloc[o].to_numpy(dtype=float), equal_nan=True):
                 inv = np.empty_like(o)
                 inv[o] = np.arange(o.size)
                 df[low["close"]] = v.to_numpy(dtype=float)[inv]
-    df.attrs["notes"] = notes
+    df.attrs.update(notes=notes, rows=rows, splits=splits)
     return df

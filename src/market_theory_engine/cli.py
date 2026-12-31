@@ -88,6 +88,14 @@ def _generator_table(path) -> tuple[pd.DataFrame, list[str]]:
         raise ValueError(f"only {len(c)} prices; at least 50 are needed")
     if c.max() == c.min():
         raise ValueError("the price never changes")
+    for t, q, sure in df.attrs.get("splits", []):               # the generator learns from prices: put the older ones on the new scale
+        if not sure:
+            continue
+        old = d["ts"] < pd.to_datetime(t, utc=True)
+        for x in ("open", "high", "low", "close"):
+            if x in low or x == "close":
+                n = "close" if x == "close" else low[x]
+                d[n] = pd.to_numeric(d[n], errors="coerce").astype(float).where(~old, pd.to_numeric(d[n], errors="coerce") * q)
     return d.reset_index(drop=True), list(df.attrs.get("notes", []))
 
 
@@ -125,10 +133,16 @@ def _parser() -> argparse.ArgumentParser:
     pc.add_argument("--no-card", action="store_true")
     pc.add_argument("--cost-bp", type=float, default=None, dest="cost_bp", help="round-trip cost in bp, for the test of each pattern after costs")
     pc.add_argument("--holdout-days", type=int, default=None, dest="holdout_days", help="keep the last N days to test each pattern after costs")
+    pc.add_argument("--plan-years", type=float, default=None, dest="plan_years",
+                    help="you check this data again and again until N years of holdout are there: a stricter limit for TRADEABLE")
     pc.add_argument("--date", action="store_true", help="also find the start or stop day of each pattern")
     pc.add_argument("--segment-selective", action="store_true", dest="segment_selective",
                     help="with no pattern in the full history, look for one in a part of it")
     pc.add_argument("--report", action="store_true", help="also write a Markdown and an HTML report")
+
+    pc.add_argument("--power", action="store_true",
+                    help="also plant patterns of known size in copies of your data and report the size that the search finds in 80%% of them (slow)")
+    pc.add_argument("--jobs", type=int, default=1, help="cores for --power; the numbers do not depend on it")
 
     ps = sub.add_parser("scan", help="find patterns only")
     ps.add_argument("data", nargs="+", help="a .parquet / .csv file (ts, close, optional ret, flow, volume, oi, x_*)")
@@ -170,6 +184,10 @@ def _parser() -> argparse.ArgumentParser:
     pg.add_argument("--seed", type=int, default=1)
     pg.add_argument("-o", "--out", default=None)
 
+    for q in (pc, ps, pf, pd_):
+        q.add_argument("--splits", choices=["auto", "keep", "drop"], default="auto",
+                       help="share splits in unadjusted prices: take out the sure ones (auto), none (keep), also the possible ones (drop)")
+
     return parser
 
 
@@ -180,7 +198,7 @@ def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     try:
         for name, low in (("days", 1), ("cost_bp", 0), ("holdout_days", 1), ("entry_lag", 0),
-                          ("n_bars", 1), ("seed", 0), ("max_days", 1), ("hours_per_day", 1)):
+                          ("n_bars", 1), ("seed", 0), ("max_days", 1), ("hours_per_day", 1), ("jobs", 1)):
             _at_least(args, name, low)
         return _run(args)
     except (ValueError, OSError) as e:                   # wrong input: one sentence, no traceback
@@ -201,6 +219,7 @@ def _run(args) -> int:
             files[0], args.market, args.start, args.end, args.days, args.out,
             card=not args.no_card, cost_bp=args.cost_bp, holdout_days=args.holdout_days,
             run_date=args.date, segment_selective=args.segment_selective, report=args.report,
+            splits=args.splits, power=args.power, n_jobs=args.jobs, plan_years=args.plan_years,
         )
         print(rec["summary"])
         print(view.saved(rec["paths"].values()))
@@ -213,6 +232,8 @@ def _run(args) -> int:
             table_path(f)
         args.data = _one(files)[0]
         stem = pathlib.Path(args.data).stem
+        if getattr(args, "splits", "auto") != "auto":
+            args.data = api.with_splits(args.data, args.splits)
 
     if args.command == "scan":
         out = view.out_file(args.out or f"{stem}_findings.json")
@@ -243,7 +264,7 @@ def _run(args) -> int:
             fc.to_parquet(out, index=False)
         step = pd.to_datetime(fc["ts"], utc=True).diff().median().total_seconds() / 60
         meta = {"start": fc["ts"].min(), "end": fc["ts"].max(), "n_bars": len(fc), "bar_minutes": step,
-                "notes": api.prepare(args.data, days=days)[1]["notes"]}
+                **{k: v for k, v in api.prepare(args.data, days=days)[1].items() if k in ("notes", "coverage")}}
         print("\n".join(view.head("forecast", stem, meta) + view.risk(fc)))
         print(view.saved([out]))
         return 0

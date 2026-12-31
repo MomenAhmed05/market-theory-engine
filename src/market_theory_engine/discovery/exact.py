@@ -71,6 +71,23 @@ class Panel:
         return pd.to_datetime(self.ts_sec[:: self.bpd][: self.nd], unit="s", utc=True)
 
 
+def first_minute(s: MarketStream) -> int:
+    """Seconds between a full step of the clock and the start of the bars: 1,800 for hourly bars that start at half past."""
+    size = int(s.bar_steps) * 300
+    if size >= 86_400:
+        return 0
+    t = np.asarray(s.ts_sec)[np.isfinite(s.r)] % size
+    if not t.size:
+        return 0
+    v, n = np.unique(t, return_counts=True)
+    return int(v[np.argmax(n)])
+
+
+def usual_first_minute(streams: dict[str, MarketStream]) -> int:
+    v, n = np.unique([first_minute(x) for x in streams.values()], return_counts=True)
+    return int(v[np.argmax(n)])
+
+
 def build_panel(streams: dict[str, MarketStream], grids: dict[str, dict]) -> Panel:
     """Put the residuals on a grid without holes (missing bars carry no evidence)."""
     names = sorted(streams)
@@ -86,7 +103,8 @@ def build_panel(streams: dict[str, MarketStream], grids: dict[str, dict]) -> Pan
         step_sec, bpd = step * 300, 288 // step
         a = min(int(streams[k].ts_sec[0]) for k in names) // 86_400 * 86_400
         b = (max(int(streams[k].ts_sec[-1]) for k in names) // 86_400 + 1) * 86_400
-        ts = np.arange(a, b, step_sec, dtype=np.int64)
+        shift = usual_first_minute(streams)                  # hourly bars of US stocks start at half past, not at the full hour
+        ts = np.arange(a + shift, b + shift, step_sec, dtype=np.int64)
     T, S = ts.size, len(names)
 
     def grid(get) -> np.ndarray:
@@ -271,7 +289,7 @@ def _past_quantiles(v, qs, bpd, past, every, min_n):
                 if np.isfinite(x):
                     buf[m] = x
                     m += 1
-            if m < min_n:
+            if m < min_n[i]:
                 continue
             s = np.sort(buf[:m])
             for q in range(qs.size):
@@ -281,9 +299,17 @@ def _past_quantiles(v, qs, bpd, past, every, min_n):
     return out
 
 
+def bars_of_a_day(P: Panel) -> np.ndarray:
+    """Per market: how many bars a usual trading day has. A market that is open for less than half of the day (stocks) has fewer
+    than the ``bpd`` places of the grid; without this it would never have enough values for a limit, and no rule could fire."""
+    n = np.isfinite(P.Z[: P.nd * P.bpd]).reshape(P.nd, P.bpd, -1).sum(1)
+    usual = np.array([np.median(x[x > 0]) if (x > 0).any() else P.bpd for x in n.T])
+    return np.where(usual < P.bpd / 2, usual, P.bpd).astype(np.int64)
+
+
 def past_quantiles(P: Panel, v: np.ndarray, qs, every: int = 5) -> np.ndarray:
     past = 60 if P.bpd >= 24 else 250
-    min_n = max(20 * P.bpd, 100) if P.bpd >= 24 else 100
+    min_n = np.maximum(20 * bars_of_a_day(P), 100) if P.bpd >= 24 else np.full(P.S, 100)
     return _past_quantiles(v, np.asarray(qs, dtype=np.float64), P.bpd, past, every, min_n)
 
 
@@ -748,14 +774,14 @@ class ExactScanner(MoreMixin):
             for zone, a, z in SESSIONS:
                 loc = ts.tz_convert(zone)
                 m = np.asarray(loc.hour * 60 + loc.minute, dtype=np.float64)
-                week = np.asarray(loc.dayofweek) < 5
+                week = np.asarray(loc.day_of_week) < 5
                 for day in (week, ~week):
                     on = day & (m >= a) & (m < z)
                     cols.append(on * 1.0)
                     for tau in (20.0, 60.0, 180.0):
                         cols += [np.where(on, np.exp(-(m - a) / tau), 0.0), np.where(on, np.exp(-(z - m) / tau), 0.0)]
                     cols += [np.where(day & (m >= z), np.exp(-(m - z) / 45.0), 0.0), np.where(day & (m < a), np.exp(-(a - m) / 45.0), 0.0)]
-            wk = np.asarray(ts.dayofweek) >= 5
+            wk = np.asarray(ts.day_of_week) >= 5
             cols += [np.where(wk, c, 0.0) for c in cols[:6]]
             C = _cum(np.column_stack(cols))
             t = np.minimum(np.arange(n) + self.lag, n)
@@ -920,7 +946,7 @@ class ExactScanner(MoreMixin):
             return self.more_evidence(c, t, i, e, d0, d1)
         return (c.sign * self.day_matrix(t, i, c.target, int(c.prog["w_post"]), d0, d1, e)[0]).sum(0)
 
-    def levels(self, cands: list[_Rule]) -> np.ndarray:
+    def levels(self, cands: list[_Rule], tries: int = 1) -> np.ndarray:
         """Level of the final check for each candidate, set by its own search evidence only.
 
         Two-stage test with one fixed error budget ``exact_alpha``. With q = searches * search p-value, a rule may use the
@@ -930,7 +956,7 @@ class ExactScanner(MoreMixin):
         c * (1 + ln(K * a * cap / c)) / (1 - a / 2), and c is set to make this equal to the budget. Because the sum is
         already paid here, the number of candidates needs no second correction."""
         cfg = self.cfg
-        cap, al = float(cfg.exact_confirm_cap), float(cfg.exact_alpha)
+        cap, al = float(cfg.exact_confirm_cap) / tries, float(cfg.exact_alpha) / tries
         a = min(self._loose(), float(cfg.exact_search_p))
         K = max(1, self.info.get("searches", 1))
         al *= 1.0 - a / 2
@@ -956,6 +982,11 @@ class ExactScanner(MoreMixin):
         for r, lv in zip(rows, self.levels(cands)):
             r["level"] = float(lv)
             r["ok"] = bool(r["p"] <= lv and min(r["halves"]) > 0.0)
+        k = int(self.cfg.own_tries)
+        if k > 1:                                          # other own columns were tried on these prices: such a rule must be rarer
+            for c, r, lv in zip(cands, rows, self.levels(cands, k)):
+                if own_column(c.prog):
+                    r["counted"] = {"tries": k, "p_counted": min(1.0, float(r["p"]) * k), "holds_after_counting": bool(r["p"] <= lv)}
         return rows
 
     def economics(self, c: _Rule, t, i, e, d0: int, d1: int, lag: int | None = None) -> dict:
@@ -1007,7 +1038,7 @@ class ExactScanner(MoreMixin):
                         "t_confirm": r["t"], "kept": r["ok"], "t_search": c.t, "sign": c.sign, "level": r["level"],
                         "halves": r["halves"]})
             if r["ok"]:
-                acc.append(item)
+                acc.append({**item, **r.get("counted", {})})
         self.info.update(candidates=log, search_days=[self.warm, self.cut], confirm_days=[self.cut, self.end])
         return {"accepted": acc, "info": self.info}
 
@@ -1019,7 +1050,7 @@ class ExactScanner(MoreMixin):
         if P.step_sec != 300:
             prog["bar_minutes"] = P.step_sec // 60
         if "slot_bar" in prog and P.bpd > 1:
-            mins = int(prog["slot_bar"]) * P.step_sec // 60
+            mins = (int(prog["slot_bar"]) * P.step_sec + int(P.ts_sec[0]) % P.step_sec) // 60
             prog["slot"] = f"{mins // 60:02d}:{mins % 60:02d}"
         k = t >= self.warm * P.bpd
         out = {
@@ -1033,6 +1064,11 @@ class ExactScanner(MoreMixin):
                                 "all": self.economics(c, t, i, e, self.warm, self.end),
                                 "all_one_bar_later": self.economics(c, t, i, e, self.warm, self.end, self.lag + 1)}
         return out
+
+
+def own_column(program: dict) -> bool:
+    """True for a rule that looks at a column of the user."""
+    return any(isinstance(v, str) and v.startswith(("X_", "DX_")) for q in (program, program.get("cond") or {}) for v in q.values())
 
 
 def rule_from_item(item: dict) -> _Rule:

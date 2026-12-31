@@ -23,11 +23,11 @@ import pandas as pd
 from . import api, check, view
 from .tradeable import tradeable as tradeable_column
 
-SCORECARD = """Market Theory Engine 1.4 - published benchmark scorecard (every loss included; forecasts use the past only)
+SCORECARD = """Market Theory Engine 1.5 - published benchmark scorecard (every loss included; forecasts use the past only)
 Discovery:
-- Hidden patterns in one market, closed exam: 73/120 with all new questions, 1.3 55/120; claims that match nothing 44 of 262 (1.3: 24 of 136); empty worlds with a claim 0/40 (1.3: 0). Practice worlds: 27/66, 1.3 18/66, LASSO 7/66.
+- Hidden patterns in one market, closed exam: 73/120 with all new questions, 1.3 55/120; claims that match nothing 44 of 262 (1.3: 24 of 136), after folding echoes 27 of 158; empty worlds with a claim 0/40 (1.3: 0). Practice worlds: 27/66, 1.3 18/66, LASSO 7/66.
 - False claims on noise: default 0/1,000 new worlds; all new questions 0/1,000 (before the cycle repair 6 and 7); opt-in --oov 15/500.
-- Dating: one market 37/72 within 10 days (PELT 16/72, BOCPD 0/72), 5/36 false alarms (PELT 2/36).
+- Dating: one market 43/72 within 10 days (PELT 16/72, BOCPD 0/72), 1/36 false alarms (PELT 2/36); before the repair 37/72 and 5/36, same worlds.
 - Unknown patterns (--oov): 51/116, 0/51 wrong; failed its written check (3 of 12 real-crypto controls, allowed 2); LightGBM 70/117 but claims in 383/500 noise worlds.
 - Known releases: US employment 4/5 markets without a calendar, FOMC 4/5 with one, retail sales 0/5.
 - Hidden forced seller (1,200 panels): 9% false calls on ordinary price changes (4% in a larger test with four strengths), power 0.73; chi-square and LSTM 100% false calls, but more power (0.93) and faster (6 against 18 hours).
@@ -178,7 +178,7 @@ def mte_panel_file(
 
 @_tool
 def mte_scorecard() -> str:
-    """Published benchmark scorecard for Market Theory Engine 1.4, including all losses."""
+    """Published benchmark scorecard for Market Theory Engine 1.5, including all losses."""
     return SCORECARD
 
 

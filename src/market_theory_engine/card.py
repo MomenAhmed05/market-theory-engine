@@ -186,11 +186,12 @@ def _series_panel(p: _Page, y: float, h: float, ts: np.ndarray, v: np.ndarray, t
 def verdict_card(name, frame, res, path, trade=None, cost_bp=None, holdout=None, dates=None):
     """Draw the verdict card PNG for one scan result. Returns the written path."""
     from .check import needs_first_bar, verdicts
-    from .view import distinct
+    from .view import distinct, holds
 
-    v = sorted((x for _, x, _ in distinct(verdicts(res))), key=lambda x: -(x.get("gain_bits_unseen") or 0.0))
+    v = sorted((x for _, x, _ in distinct(verdicts(res)) if holds(x)), key=lambda x: -(x.get("gain_bits_unseen") or 0.0))
     meta = res.get("world_meta") or {}
-    scored = [t for t in (trade or []) if isinstance(t, dict) and t.get("computable") and t.get("verdict") not in (None, "NOT ASSESSED")]
+    own = [t for t, x in zip(trade or [], verdicts(res)) if x.get("echo_of") is None and not x.get("forecast_only")]          # an echo is not one more trade
+    scored = [t for t in own if isinstance(t, dict) and t.get("computable") and t.get("verdict") not in (None, "NOT ASSESSED")]
     pays = sum(t["verdict"] == "TRADEABLE" for t in scored)
     cost = f"{float(cost_bp):g}" if cost_bp is not None else None
     p = _Page()

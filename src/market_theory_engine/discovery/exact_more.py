@@ -131,7 +131,7 @@ class MoreMixin:
         elif nm.startswith("SAME"):
             C, t = self._cum_source("RET"), np.arange(T)
             if nm == "SAMEWD":                           # the last weekday: Friday for Saturday, Sunday and Monday
-                dow = np.asarray(pd.to_datetime(P.ts_sec[:T], unit="s").dayofweek)
+                dow = np.asarray(pd.to_datetime(P.ts_sec[:T], unit="s").day_of_week)
                 k = np.where(dow == 0, 3, np.where(dow == 6, 2, 1)) * P.bpd
             else:
                 k = np.full(T, int(nm[4:]) * P.bpd)
@@ -143,7 +143,7 @@ class MoreMixin:
             zone, a, z = SESSION[q]
             loc = pd.DatetimeIndex(pd.to_datetime(P.ts_sec[:T], unit="s", utc=True)).tz_convert(zone)
             m = np.asarray(loc.hour * 60 + loc.minute)
-            on = (m >= a) & (m < z) & (np.asarray(loc.dayofweek) < 5)
+            on = (m >= a) & (m < z) & (np.asarray(loc.day_of_week) < 5)
             st = np.flatnonzero(on & ~np.r_[False, on[:-1]])
             en = np.flatnonzero(on & ~np.r_[on[1:], False]) + 1
             C = self._cum_source(src)
@@ -177,7 +177,7 @@ class MoreMixin:
                 first = pd.Timestamp(int(P.ts_sec[0]), unit="s", tz="UTC")
                 first = first.tz_convert({"NY": "America/New_York", "LON": "Europe/London"}.get(zone, "UTC")).tz_localize(None).normalize()
                 d = first + pd.to_timedelta(np.arange(ix.shape[0]), unit="D")
-            wd, dom = np.asarray(d.dayofweek), np.asarray(d.day)
+            wd, dom = np.asarray(d.day_of_week), np.asarray(d.day)
             left = np.asarray(d.days_in_month) - dom
             fl = {"all": np.ones(d.size, bool), "Wkday": wd < 5, "MonthStart3": (dom <= 3) & (wd < 5), "MonthEnd3": (left < 3) & (wd < 5),
                   "TurnOfMonth": ((dom <= 3) | (left < 2)) & (wd < 5), "ExpiryFriday": (wd == 4) & (dom >= 15) & (dom <= 21),

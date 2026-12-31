@@ -24,7 +24,7 @@ import pandas as pd
 
 from . import api, view
 from .discovery.exact_more import FAMILIES as MORE, more_words
-from .stream import TS_NAMES, _read_any, table_path
+from .stream import TS_NAMES, _read_any, table_path, to_epoch_sec
 from .tradeable import tradeable as tradeable_column
 
 CACHE = pathlib.Path.home() / ".cache" / "mte" / "binance"
@@ -192,7 +192,7 @@ def _plain(item: dict) -> str:
         zn = str(p.get("zone", "UTC"))
         zn_label = {"UTC": "UTC", "NY": "New York time", "LON": "London time"}.get(zn, zn)
         return (
-            f"Every day at {p.get('slot')} {zn_label}: {what} follows the direction of the price move over the last "
+            f"Every day at {p.get('slot')} {zn_label}: {what} {'moves against' if (item.get('sign') or 1) < 0 else 'follows'} the direction of the price move over the last "
             f"{_dur(p.get('T'))}, over {_span(p.get('w'), where)}"
         )
     if fam == "CLOCK-SIGNED" and p:
@@ -310,6 +310,11 @@ def _num(x) -> float | None:
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and np.isfinite(x) else None
 
 
+def _share_left(e: dict | None) -> float | None:
+    """Share of the strength that a rule keeps after the stronger rules are taken out."""
+    return None if not e or not e.get("alone") or e["alone"] <= 0 else min(1.0, max(0.0, e["left"] / e["alone"]))
+
+
 def verdicts(res: dict) -> list[dict]:
     """Plain-English verdict per accepted program, with the scan's own numbers."""
     kept = [c for c in (res.get("S2_confirm") or {}).get("candidates", []) if isinstance(c, dict) and c.get("kept")]
@@ -323,7 +328,11 @@ def verdicts(res: dict) -> list[dict]:
             a, hh = _num(cs.get("alpha_family")), cs.get("G_halves")
             p_text = None if a is None else f"< {a:.2g}"
             c = {"G_confirm": float(sum(hh)) if hh else None, "p_confirm": None}
-        else:
+        elif item.get("confirm"):
+            c = item["confirm"]
+        elif fam.startswith("EXACT-"):                                 # G and p of these rules are the numbers of the unseen part
+            c = {"G_confirm": item.get("G"), "p_confirm": item.get("p")}
+        else:                                                       # results of older versions
             c = next((k for k in kept if k.get("family") == fam), {})
             if c in kept:
                 kept.remove(c)
@@ -340,6 +349,10 @@ def verdicts(res: dict) -> list[dict]:
             "bp_unseen": _num(q.get("bp_per_trade")),
             "bp_any_time": _num(q.get("bp_any_time")),
             "trades_unseen": q.get("trades"),
+            "echo_of": (item.get("echo") or {}).get("main"),
+            "share_left": _share_left(item.get("echo")),
+            "forecast_only": bool((item.get("echo") or {}).get("forecast_only")),
+            **({"counted": {k: item[k] for k in ("tries", "p_counted", "holds_after_counting")}} if item.get("tries") else {}),
         })
     return out
 
@@ -356,6 +369,8 @@ def summary(
 ) -> str:
     """The text that ``mte check`` prints. Run times stay in the JSON file."""
     lines = view.head("check", name, res.get("world_meta", {}) or {}, res.get("search_end")) + view.patterns(res, trade, cost_bp, holdout, dates)
+    if not res.get("accepted") and not res.get("detection_limit") and not res.get("smallest_visible"):
+        lines.append(view.row("  limit", "not measured; --power tells which sizes this file is too short to show"))
     return "\n".join(lines + view.risk(fc))
 
 
@@ -376,7 +391,7 @@ def _between(path, start, end) -> pd.DataFrame:
     if not keep.any():
         raise ValueError(f"no rows between {start or 'the first day'} and {end or 'the last day'}")
     out = df[keep].reset_index(drop=True)
-    out.attrs["notes"] = list(df.attrs.get("notes", []))
+    out.attrs.update(notes=list(df.attrs.get("notes", [])), splits=list(df.attrs.get("splits", [])), rows=len(out))
     return out
 
 
@@ -415,6 +430,10 @@ def check(
     run_date: bool = False,
     segment_selective: bool = False,
     report: bool = False,
+    splits: str = "auto",
+    power: bool = False,
+    plan_years: float | None = None,
+    n_jobs: int = 1,
 ) -> dict:
     """Run the whole check: load, scan, forecast, optional dating/tradeable/reports/card."""
     if cost_bp is not None:
@@ -424,6 +443,8 @@ def check(
             raise ValueError("cost_bp must be 0 or more") from e
         if not np.isfinite(cost_val) or cost_val < 0:
             raise ValueError("cost_bp must be 0 or more")
+    if plan_years is not None and (holdout_days is None or not float(plan_years) > 0):
+        raise ValueError("plan_years must be more than 0 and needs holdout_days: pass --holdout-days as well")
     holdout_n = None
     if holdout_days is not None:
         if cost_bp is None:
@@ -437,6 +458,8 @@ def check(
         source = source[0]
     outd = view.out_dir(out)
     data, name, n_days = load(source, market, start, end, days)
+    if splits != "auto":
+        data = api.with_splits(data, splits)
     holdout, holdout_from, scan_data, scan_days = None, None, data, int(n_days)
     if holdout_n is not None:
         frame_full, _ = api.prepare(data, days=int(n_days))
@@ -464,6 +487,13 @@ def check(
         warnings.filterwarnings("ignore", message="Degrees of freedom", category=RuntimeWarning)
         t0 = time.time()
         res = api.scan(scan_data, days=scan_days)
+        res["world_meta"]["coverage"] = api.prepare(data, days=n_days)[1]["coverage"]      # the whole table, also with a holdout
+        if power:
+            from .power import detection_limit
+
+            took = time.time() - t0
+            print(f"planting patterns in copies of your data: up to 60 more searches, {took:.0f} s each on one core", file=sys.stderr)
+            res["detection_limit"] = detection_limit(api.prepare(scan_data, days=scan_days)[0], n_jobs=n_jobs)
         t1 = time.time()
         fc = api.forecast(data, days=n_days)
         dates = None
@@ -473,9 +503,14 @@ def check(
     trade = None
     if cost_bp is not None:
         if holdout_from is not None:
-            trade = tradeable_column(data, res, cost_bp=float(cost_bp), days=n_days, holdout_from=holdout_from)
+            trade = tradeable_column(data, res, cost_bp=float(cost_bp), days=n_days, holdout_from=holdout_from, plan_years=plan_years)
         else:
             trade = tradeable_column(data, res, cost_bp=float(cost_bp), days=n_days)
+        from . import repeat
+
+        f = api.prepare(data, days=None)[0]
+        res["checks"] = repeat.count({"market": (to_epoch_sec(pd.DatetimeIndex(f["ts"])), f["close"].to_numpy(float))},
+                                     {"cost_bp": float(cost_bp), "splits": splits}, holdout_from, plan_years)
     text = summary(
         name, res, fc, secs,
         trade=trade if cost_bp is not None else None,

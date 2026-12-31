@@ -1,6 +1,6 @@
-# Benchmarks (v1.4)
+# Benchmarks (v1.4 and v1.5)
 
-Every number below was measured with **Market Theory Engine 1.4**, or with a part of 1.3 that 1.4 did not change; those parts are marked "same as v1.3". Forecasts use the past only. For the closed exam, the noise worlds and the other made-up worlds, the rules were fixed before the data was scored. **The real markets are different:** the 15 markets of sections 1 and 3 and the 40 US stocks were known while v1.3 and v1.4 were built. They show how the models compare on the same bars, and they are not a test on closed years. Results on practice data are marked as practice. Losses are listed with the same space as wins.
+Every number below was measured with **Market Theory Engine 1.4**, or with a part of 1.3 that 1.4 did not change; those parts are marked "same as v1.3". Results of 1.5.0 are named: sections 7, 12 and 14. On files without a split the forecasts and the search of 1.5.0 give the same numbers as 1.4.4. Forecasts use the past only. For the closed exam, the noise worlds and the other made-up worlds, the rules were fixed before the data was scored. **The real markets are different:** the 15 markets of sections 1 and 3 and the 40 US stocks were known while v1.3 and v1.4 were built. They show how the models compare on the same bars, and they are not a test on closed years. Results on practice data are marked as practice. Losses are listed with the same space as wins.
 
 The 15 chart cards in [`figures/`](figures) show the same results; card 15 lists all 15 comparisons.
 
@@ -259,6 +259,16 @@ All lines are for one market. Highest wrong share with the new range: 3.7% here,
 
 The numbers are from 1.4.0. The search of 1.4.2 ran on the same 160 worlds again and makes the same claims in every one of them. That is a check that nothing got worse, not a second proof, because the worlds are known now.
 
+**Version 1.5.0 on the same worlds** (they are known now, so this is no second proof): the search makes the same 262 claims, finds the same 73 patterns and claims nothing in the 40 empty worlds. New is the report: rules that are only an echo of a stronger rule are listed under it.
+
+| Report of 1.5.0 | All claims | After folding echoes |
+|---|---:|---:|
+| Lines | 262 | **158** |
+| Lines that match no planted pattern | 44 | **27** |
+| Patterns found | 73 | 72 (one is listed only as an echo) |
+
+The limit was written down before the end of the run: at most 2 patterns lost.
+
 Difference: +18 patterns (95% interval 11 to 26); 18 found only by v1.4 and 0 only by v1.3. The rule for a pass was: more finds with proof, no kind worse, and at most 3 false worlds in a noise test of 1,000 worlds (the test of that day had 3). **v1.4 passed.** A later noise test had 6, a cause was found and repaired, and the final one has 0 (section 6). The kinds of patterns are known to the engine; section 9 has kinds that it does not know. Limits: every hidden pattern was strong enough to be visible to somebody who knows the exact rule, and the worlds come from our own world maker. Real patterns can be weaker. The exam was run before the repair of the round price levels; on its 30 state patterns and 40 empty worlds the repaired engine gives the same rules.
 
 **Practice worlds.** 72 two-year synthetic worlds: 66 planted patterns and 8 empty control worlds. Rivals: LASSO (BIC) and Event Study (BH `q = 1e-12`).
@@ -401,11 +411,25 @@ Three independent fresh-seed sets of two-year synthetic worlds (24 break worlds 
 | PELT, all three sets | 16 / 72 (22.2%) | 5 / 36 | 11 / 36 | 2 / 36 (5.6%) |
 | BOCPD, all three sets | 0 / 72 (0.0%) | 0 / 36 | 0 / 36 | 1 / 36 (2.8%) |
 
-The engine ran with `segment_selective=True` (`mte date --segment-selective`), which is not the default.
+The table shows version 1.4. The engine ran with `segment_selective=True` (`mte date --segment-selective`), which is not the default.
 
 **The rivals are new and stronger than before.** Up to v1.3 this table said 0 of 23 for both. That was wrong: BOCPD could never report a switch in our code, PELT was read at the wrong place, and both ran on another set. Now both get the same worlds and the same cleaned data as the engine, and their settings were chosen on 36 other worlds before the test. The engine finds more switches than PELT (37 against 16, p = 0.0005), mainly starts. PELT has fewer false alarms (2 against 5 of 36; this difference can be chance). A later check gave PELT also the average of every 5-minute bar of the day: 14 of 72, not better. BOCPD with six new inputs found at most 4 of 72.
 
 The engine part is the same as in v1.3. A stop is harder to date than a start: **set 3 missed its written rule**, which asked for at least 4 of 12 stops (3 found). Sets 1 and 2 passed.
+
+**Version 1.5.0 on the same 108 worlds.** The repair of `date()` was made after these worlds were known, so this shows that the repair works here and is no new proof.
+
+| Set | Dated within 10 days, 1.5.0 | 1.4 | Starts | Stops | False dates |
+|---|---:|---:|---:|---:|---:|
+| Set 1 | 14 / 24 | 15 / 24 | 8 / 12 | 6 / 12 | 0 / 12 |
+| Set 2 | 16 / 24 | 12 / 24 | 10 / 12 | 6 / 12 | 0 / 12 |
+| Set 3 | 13 / 24 | 10 / 24 | 8 / 12 | 5 / 12 | 1 / 12 |
+| **All** | **43 / 72 (60%)** | 37 / 72 | 26 / 36 | 17 / 36 | **1 / 36** (before 5) |
+| PELT, for comparison | 16 / 72 | | 5 / 36 | 11 / 36 | 2 / 36 |
+
+Set 1 lost one date, sets 2 and 3 gained four and three. The word "starts" or "stops" is right on all 43 dates.
+
+On 324 other made-up worlds the old version gave a false date in 38 of 204 worlds without a change, the new one in **1 of 204**. Of 120 real changes the old version dated 62 within 10 days and the new one **73**. These worlds were also used to test the repair itself. 26 changes get no date and 21 get a date that is more than 10 days off. PELT and BOCPD did not run on these worlds.
 
 ---
 
@@ -418,3 +442,62 @@ The scan (same as v1.3) accepted 19 rules on 20 real 5-minute markets: `CLOCK-LO
 - **Daily currency rollover: mostly not a real price move.** The scan reports a fall at 16:45 to 16:55 New York time on EURGBP, EURUSD, GBPUSD and XAUUSD, and a rise at 18:00 on EURGBP, EURUSD and GBPUSD. These files hold bid prices, and at the rollover the gap between bid and ask becomes wider. With middle prices the fall is gone on EURGBP (0.76 bp becomes -0.38), GBPUSD (0.99 becomes 0.11) and XAUUSD (2.26 becomes -0.22). The rise stays partly: 0.62 of 0.75 bp on EURUSD and 1.38 of 1.77 on GBPUSD, there without proof. We did not check the fall on EURUSD and the rise on EURGBP. **Versions before 1.4 listed these as recurring effects without this warning.**
 
 EURGBP follows from EURUSD and GBPUSD, so these three are not independent markets. **Check your own data:** a clock rule on bid prices can be a change of the spread. Use middle prices when you can.
+
+---
+
+## 14. New in 1.5.0: tests of the tool itself
+
+All worlds in this section are made up unless the text says something else.
+
+### 14a. Does your own column know the future?
+
+| Test | Leaks found | Honest columns blamed |
+|---|---:|---:|
+| `check_causal`, leaks written by somebody else, blind | **270 of 270** | 0 of 135 |
+| `check_causal`, 14 shapes of leaks and 22 honest shapes (text, very small, filled, yes/no columns) | **560 of 560** | 0 of 880 |
+| `hygiene`, the finished table alone, on the same 270 blind leaks | 46 of 270 | - |
+
+`check_causal` needs the function that makes the column. The test of the finished table runs by itself in every scan, but it misses most hidden leaks. Neither can see revised values, a wrong publication date, or markets that no longer exist.
+
+### 14b. Checking the same data every month
+
+A rule whose true profit after costs is zero, one check a month, 20,000 simulated rules in each case:
+
+| Test part | Months of checks | TRADEABLE in one check | At least once | With `--plan-years` |
+|---|---|---:|---:|---:|
+| keeps its first day, starts with 3 months | 1 year | 2.9% | 9.7% | **1.9%** |
+| keeps its first day, starts with 3 months | 3 years | 2.7% | 13.4% | **2.0%** |
+| keeps its first day, starts with 6 months | 5 years | 2.6% | 13.6% | **2.4%** |
+| keeps its first day, starts with 1 year | 10 years | 2.5% | 14.3% | **2.4%** |
+| always the newest 3 months | 1 year | 2.9% | **23.8%** | below 0.1% |
+| always the newest 3 months | 3 years | 2.7% | **52.8%** | 0% |
+| always the newest 6 months | 5 years | 2.6% | **54.6%** | 0% |
+| always the newest year | 10 years | 2.5% | **61.2%** | 0% |
+
+The price: a rule with a true Sharpe of 1.5 passes at least once in 88% of cases over three years without the plan and in 75% with it. When the test is always the newest part, the plan can never be reached; keep the first day. The real `tradeable()` function on 300 hourly made-up markets with a rule that earns exactly its cost, 22 monthly checks over two years: TRADEABLE at least once in 27 (9.0%) with a fixed first day, in **3 (1.0%)** with the plan, and in 75 (25.0%) when the test is always the newest 90 days.
+
+### 14c. Trying many own columns
+
+Fifty random columns, one after the other, on the same 1,500 daily bars, in 240 made-up markets (12,000 searches with the real `scan`): **no** false rule on an own column, with the counter and without it. With 95% confidence that is less than 1.3% of markets after 50 tries. So in this search the counter is a safeguard: it had nothing to repair here, because the search already allows very few false rules.
+
+It has a price. A real column, 2,500 daily bars, 100 markets for each strength of the link with the next day:
+
+| Link | Confirmed at try 1 | At try 10 | At try 50 |
+|---|---:|---:|---:|
+| 0.2 | 29 | 20 | 11 |
+| 0.3 | 94 | 91 | 85 |
+| 0.4 | 100 | 100 | 100 |
+
+Weak links are mostly missed, also at the first try: a link of 0.2 is already strong for real daily data. Put all columns of one idea into one file; that is one try.
+
+### 14d. Splits
+
+Real daily prices, unadjusted. The rule was chosen on 129 US stocks and then checked on 129 others: 268 of 346 splits found, and 1 of 417 other moves of 1.4 times or more taken for a split. On 26 coins (up to June 2023, bars of 5 minutes to 1 day) with 96 moves above 40%, no real move was taken out. The missed splits stay in the returns, as before.
+
+### 14e. Markets with opening hours
+
+| Bars, starting at half past | 1.4.4 | 1.5.0 | Empty worlds with a claim |
+|---|---:|---:|---:|
+| 1 hour | 1 of 50 | **10 of 50** | 0 of 400 |
+| 30 minutes | 7 of 50 | **38 of 50** | 0 of 200 |
+| 5 minutes | 40 of 50 | **46 of 50** | 0 of 150 |

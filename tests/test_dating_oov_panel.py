@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from market_theory_engine.config import EngineConfig
 from market_theory_engine.discovery import dating, oov
@@ -162,7 +163,6 @@ def test_panel_filter_does_not_retry_parts_of_a_rejected_window():
 
 def test_scan_panel_raw_short_panel_raises_instead_of_silent_false():
     """A raw return panel with <= min_history_days leaves zero usable days and must raise ValueError, not silently return detected=False."""
-    import pytest
 
     rng = np.random.default_rng(7)
     short_raw = rng.normal(0.0, 0.01, size=(15 * 6, 40))
@@ -184,3 +184,57 @@ def test_panel_faint_push_needs_a_clearer_return():
         assert c or not a
         strict, loose = strict + a, loose + c
     assert loose > strict and empty <= 1
+
+
+@pytest.mark.parametrize("true_day", [90, 640])
+def test_date_of_a_break_is_not_pulled_to_the_middle(true_day):
+    from market_theory_engine.discovery.dating import cusum_date
+
+    rng, err, inside = np.random.default_rng(5), [], 0
+    for _ in range(40):
+        x = rng.standard_normal(730)
+        x[true_day:] += 0.8
+        d = cusum_date(x, n_perm=20)
+        err.append(d["k"] - true_day)
+        inside += d["ci90_idx"][0] <= true_day <= d["ci90_idx"][1]
+    assert abs(np.median(err)) <= 2 and np.mean(np.abs(err) <= 10) >= 0.8 and inside >= 30
+
+
+def test_the_word_follows_the_strength_and_not_the_sign_of_the_score():
+    """A rule with a negative effect has a negative daily score while it works."""
+    from market_theory_engine.discovery.dating import cusum_date
+
+    g = np.random.default_rng(4)
+    off, on = g.normal(0.0, 1.0, 250), g.normal(1.0, 1.0, 250)
+    for sign in (1.0, -1.0):
+        assert cusum_date(sign * np.r_[off, on], n_perm=199)["direction"] == "starts"
+        assert cusum_date(sign * np.r_[on, off], n_perm=199)["direction"] == "stops"
+
+
+def _dated(p, before, after):
+    return {"p": p, "mean_before": before, "mean_after": after, "direction": "stops", "date": "2024-05-01", "ci90_days": [1, 2], "declared": p <= 0.02}
+
+
+def test_a_break_needs_a_p_value_that_survives_the_number_of_rules():
+    alone = dating.decide([_dated(0.01, 2.0, 0.1)], 0.02)
+    assert alone[0]["declared"] and alone[0]["p_adjusted"] == 0.01
+    many = dating.decide([_dated(0.01, 2.0, 0.1)] + [_dated(0.5, 1.0, 0.9) for _ in range(4)] + [None], 0.02)
+    assert not many[0]["declared"] and many[0]["p"] == 0.01 and many[0]["p_adjusted"] == pytest.approx(0.05)
+    assert many[0]["rules_dated"] == 5 and many[-1] is None
+
+
+def test_a_change_of_strength_is_not_a_start_or_stop():
+    from market_theory_engine.view import date_text
+
+    weaker, stops, turned = dating.decide([_dated(0.001, 2.6, 2.2), _dated(0.001, -2.0, -0.1), _dated(0.001, 1.5, -1.5)], 0.02)
+    assert not weaker["declared"] and weaker["strength_changed"] and "its strength changed" in date_text(weaker)
+    assert stops["declared"] and not stops["strength_changed"] and date_text(stops).startswith("stops on")
+    assert turned["declared"]                                # the sign of the effect turned: it does not go on working
+
+
+def test_a_rule_that_always_works_a_little_less_later_is_not_dated():
+    g = np.random.default_rng(8)
+    x = np.r_[g.normal(2.6, 1.0, 350), g.normal(2.1, 1.0, 350)]
+    d = dating.cusum_date(x, n_perm=399)
+    assert d["p"] < 0.02                                     # the change is real ...
+    assert not dating.decide([d], 0.02)[0]["declared"]       # ... but nothing stopped

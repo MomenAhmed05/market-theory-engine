@@ -49,7 +49,7 @@ class _NotComputable(Exception):
 
 
 def _dow(ts: pd.DatetimeIndex) -> np.ndarray:
-    return np.asarray(ts.day_of_week if hasattr(ts, "day_of_week") else ts.dayofweek)
+    return np.asarray(ts.day_of_week)
 
 
 def _cost(cost_bp) -> float:
@@ -611,6 +611,7 @@ def tradeable(
     interval="bootstrap",
     selection_note=False,
     holdout_from=None,
+    plan_years=None,
 ):
     """Additive tradeable-edge column for every accepted program in a scan result, scored on a fresh holdout."""
     from .discovery.exact_run import one_table
@@ -700,7 +701,10 @@ def tradeable(
             pair = ok[1:] & ok[:-1]
             gap = np.full(n - 1, np.nan)
             gap[pair] = (open_arr[1:][pair] / close_arr[:-1][pair] - 1.0) * 1e4
-            gap_bp[1:] = gap
+            with np.errstate(divide="ignore", invalid="ignore"):                      # a split is not a gap: the return knows it
+                size = (close_arr[1:] / close_arr[:-1]) / (1.0 + frame["ret"].to_numpy(float)[1:])
+            split = np.isfinite(size) & (np.abs(np.log(np.where(size > 0, size, 1.0))) > np.log(1.4))
+            gap_bp[1:] = np.where(split, ((1.0 + gap / 1e4) / np.where(split, size, 1.0) - 1.0) * 1e4, gap)
         if not np.any(np.isfinite(gap_bp)):
             raise ValueError("fill='open' needs finite positive open and close prices")
     r_bp = frame["ret"].to_numpy(float) * 1e4
@@ -753,6 +757,16 @@ def tradeable(
             rec["holdout_from"] = hold_ts.isoformat()
             rec["holdout_to"] = ts[-1].isoformat()
         out.append(rec)
+    if plan_years is not None:
+        from . import repeat
+
+        for rec in out:
+            lo, hi = rec.get("interval_bp") or (None, None)
+            if hold_ts is None or lo is None or rec.get("verdict") is None:
+                continue
+            rec["strict"] = repeat.strict(rec["net_bp"], lo, hi, (ts[-1] - hold_ts).total_seconds() / 86_400 / repeat.YEAR, float(plan_years))
+            if rec["verdict"] == "TRADEABLE" and not rec["strict"]["passes"]:
+                rec["verdict"] = "UNDETERMINED"
     if selection_note:
         note = "same_window_as_engine_acceptance" if hold_ts is None else "fresh_holdout_after_scan_window"
         for rec in out:

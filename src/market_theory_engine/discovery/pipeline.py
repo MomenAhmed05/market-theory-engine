@@ -11,7 +11,7 @@ from ..baseline import ladder as _ladder
 from ..config import EngineConfig
 from ..parallel import run_all
 from ..stream import MarketStream
-from . import families, fitting, nulls, oov
+from . import echo, exact, families, fitting, nulls, oov
 from .program import episode_bars
 
 EXACT_FROM = 12          # bar size in 5-minute steps (one hour) from which one market always gets the exact search
@@ -215,7 +215,7 @@ def run_world(s: MarketStream, cfg: EngineConfig, best_override: dict[str, str] 
             for x in v["accepted_list"]:
                 acc.append({"family": fk, "program": x["program"], "I": x["I_exact"], "G": x["I_exact"], "p": x["p"], "class": x["class"], "bars": x["bars"]})
         elif fk in ("CLOCK-RET", "DATED") and v.get("accepted"):
-            acc.append({"family": fk, "program": v["best"], "G": v["G_exact"], "p": v["p"]})
+            acc.append({"family": fk, "program": v["best"], "G": v["G_exact"], "p": v["p"], **({"sign": v["sign"]} if fk == "CLOCK-RET" else {})})
 
     return {
         "world": s.instrument,
@@ -402,7 +402,9 @@ def s2_search_confirm(s: MarketStream, cfg: EngineConfig) -> tuple[dict, dict, d
         rec = {"family": x["family"], "G_confirm": float(G), "p_confirm": float(p), "G_halves": [float(h) for h in halves], "kept": ok}
         clog.append(rec)
         if ok:
-            kept.append({k: v for k, v in x.items() if k != "bars"})
+            kept.append({**{k: v for k, v in x.items() if k != "bars"}, "confirm": {k: rec[k] for k in ("G_confirm", "p_confirm")}})
+            if cfg.own_tries > 1 and isinstance(x.get("program"), dict) and exact.own_column(x["program"]):
+                kept[-1].update(tries=int(cfg.own_tries), p_counted=min(1.0, float(p) * cfg.own_tries), holds_after_counting=bool(p * cfg.own_tries <= a_c))
 
     # Optional Residual OOV 2.0 (runs on full stream: fit 2/3, gate + shift null on last 1/3)
     if cfg.oov:
@@ -418,8 +420,6 @@ def s2_search_confirm(s: MarketStream, cfg: EngineConfig) -> tuple[dict, dict, d
     # 180 planted patterns, because a pattern moved by whole weeks lands on itself and few bars are left per day.
     P1 = None
     if cfg.exact or s.bar_steps >= EXACT_FROM:
-        from . import exact
-
         if s.bar_steps >= EXACT_FROM:
             # A forecast model that learns a strong reversal takes it out of what is left, and the search then says
             # "nothing found". So this search looks at returns with only their level and volatility taken off.
@@ -454,6 +454,14 @@ def s2_search_confirm(s: MarketStream, cfg: EngineConfig) -> tuple[dict, dict, d
             final_acc.append({k: v for k, v in x.items() if k != "bars"})
             if E.size:
                 eps.append(E)
+
+    # Several true statements can be one edge: ask each rule again after the stronger ones
+    if final_acc:
+        if P1 is None:
+            P1 = exact.build_panel({"market": s}, {"market": grids_full})
+        for x, e in zip(final_acc, echo.mark(s, cfg, grids_full, P1, final_acc, int(s.ts_sec[cut_idx]))):
+            if e is not None:
+                x["echo"] = e
 
     res.pop("_grids", None)
     res.pop("_grids_full", None)

@@ -12,7 +12,7 @@ import numpy as np
 
 from . import __version__
 from .check import _utc, verdicts
-from .view import bar_name, date_text, distinct, small, trade_text, when
+from .view import bar_name, coverage, date_text, distinct, echoes, holds, how_many, leaks, limits, set_aside, small, trade_text, when
 
 
 def _fmt(v, digits: int = 2, fallback: str = "-") -> str:
@@ -24,11 +24,13 @@ def _fmt(v, digits: int = 2, fallback: str = "-") -> str:
 def _mechanism_rows(res: dict, dates: list | None = None, trade: list | None = None) -> list[dict]:
 
     rows = []
-    for i, v, n in distinct(verdicts(res)):
+    every = verdicts(res)
+    for i, v, n in distinct(every):
         d = dates[i] if (dates and i < len(dates) and isinstance(dates[i], dict)) else None
         t = trade[i] if (trade and i < len(trade) and isinstance(trade[i], dict)) else None
         rows.append({
-            "pattern": v["pattern"] + (f" ({n} variants)" if n > 1 else ""),
+            "pattern": v["pattern"] + (f" ({n} variants)" if n > 1 else "")
+                       + ("" if holds(v) else f" (NOT confirmed: search number {v['counted']['tries']} with other own columns on these prices)") + (f" [the same edge also shows as: {'; '.join(echoes(every, i))}]" if echoes(every, i) else ""),
             "search_bits": _fmt(v["gain_bits_search"]),
             "unseen_bits": _fmt(v["gain_bits_unseen"]),
             "bp": _fmt(v["bp_unseen"], 1),
@@ -65,8 +67,7 @@ def render_markdown(
     """Render an audit-grade Markdown report for one scan result."""
     meta = res.get("world_meta") or {}
     ver = res.get("engine_version", __version__)
-    acc = res.get("accepted") or []
-    status = f"{len(distinct(verdicts(res)))} confirmed" if acc else "none confirmed"
+    status = how_many(verdicts(res))
     lines = [
         f"# Market Theory Engine {ver} | {name}",
         "",
@@ -75,6 +76,7 @@ def render_markdown(
         "## Data",
         f"- **Range:** {when(meta.get('start', '?'))} .. {when(meta.get('end', '?'))}",
         f"- **Size:** {_span(meta)}",
+        *([f"- **Coverage:** {coverage(meta['coverage'])}"] if meta.get("coverage") else []),
         f"- **Test:** search to {when(res.get('search_end', '?'))}, confirm on the unseen rest",
     ]
     if holdout:
@@ -103,6 +105,9 @@ def render_markdown(
         lines.append(
             "None confirmed. Smaller patterns can still exist."
         )
+    lines += ([""] if set_aside(verdicts(res)) else []) + [f"- **Set aside, true only against the forecast and not in the price itself:** {x}" for x in set_aside(verdicts(res))]
+    lines += ([""] if leaks(res) else []) + [f"- **WARNING:** {x}" for x in leaks(res)]
+    lines += ([""] if limits(res) else []) + [f"- **Limit of this file:** {x}" for x in limits(res)]
 
     lbits = res.get("ladder_bits") or {}
     if any(isinstance(v, dict) and v for v in lbits.values()):
@@ -160,9 +165,8 @@ def render_html(
     esc = html.escape
     meta = res.get("world_meta") or {}
     ver = str(res.get("engine_version", __version__))
-    acc = res.get("accepted") or []
-    badge_cls = "pass" if acc else "none"
-    badge_txt = f"{len(distinct(verdicts(res)))} confirmed" if acc else "none confirmed"
+    badge_cls = "pass" if any(holds(x) for _, x, _ in distinct(verdicts(res))) else "none"
+    badge_txt = how_many(verdicts(res))
     rows = _mechanism_rows(res, dates=dates, trade=trade)
 
     mech_html = (
@@ -283,6 +287,7 @@ def render_html(
     <div class="grid">
       <div><span class="lbl">Range</span><strong>{esc(when(meta.get('start', '?')))} .. {esc(when(meta.get('end', '?')))}</strong></div>
       <div><span class="lbl">Size</span><strong>{esc(_span(meta))}</strong></div>
+      {f'<div><span class="lbl">Coverage</span><strong>{esc(coverage(meta["coverage"]))}</strong></div>' if meta.get("coverage") else ""}
       <div><span class="lbl">Unseen part</span><strong>from {esc(when(res.get('search_end', '?')))}</strong></div>
       <div><span class="lbl">Comparison model</span><strong><code>{esc(bs_str)}</code></strong></div>
       {holdout_li}
@@ -291,6 +296,9 @@ def render_html(
   <section>
     <h2>Patterns</h2>
     {mech_html}
+    {"".join(f"<p class='muted'>Set aside, true only against the forecast and not in the price itself: {esc(x)}</p>" for x in set_aside(verdicts(res)))}
+    {"".join(f"<p><b>WARNING:</b> {esc(x)}</p>" for x in leaks(res))}
+    {"".join(f"<p class='muted'>Limit of this file: {esc(x)}</p>" for x in limits(res))}
   </section>
   {fc_html}
   {ladder_html}

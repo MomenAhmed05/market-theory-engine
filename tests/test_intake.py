@@ -60,7 +60,7 @@ def test_broken_prices_are_left_out_and_splits_are_named():
     f, meta = prepare_frame(_table(Close=v), days=None)
     c, t = f["close"].to_numpy(), " | ".join(meta["notes"])
     assert np.isnan(c[[100, 200, 300]]).all() or len(f) == N - 3
-    assert "zero or negative" in t and "single broken price" in t and "10 to 1, maybe a split" in t
+    assert "zero or negative" in t and "single broken price" in t and "10 to 1" in t
     x = PX.copy()
     x[500:] *= 0.6                                                         # a crash of 40% is news, not a fault
     assert prepare_frame(_table(Close=x), days=None)[1]["notes"] == []

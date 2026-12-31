@@ -116,6 +116,7 @@ class EngineConfig:
     exact_order: int = 1                 # 2 = also "extreme state AND a second state in its outer third"
     exact_pair_level: float = 0.01       # only levels at or below this one get a second condition
     exact_search_alpha: float = 0.20     # loose search; the claim itself is decided on unseen data at alpha
+    own_tries: int = 1                   # searches with different own columns on these prices so far, this one included (``scan`` counts them)
     exact_alpha: float = 0.001           # total false-claim budget of one exact search (search and check together)
     exact_confirm_cap: float = 0.01      # the final check is never easier than this, however strong the search was
     exact_search_p: float = 0.005        # a rule needs at least this search evidence to reach the final check

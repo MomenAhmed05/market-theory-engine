@@ -13,7 +13,7 @@ from .config import DEFAULT_DAYS, DEFAULT_FAMILIES, EngineConfig, MIN_DAYS, _Def
 from .parallel import cores, one_blas_thread
 from .stream import MarketStream, build_stream, prepare_frame
 
-__version__ = "1.4.4"
+__version__ = "1.5.0"
 __all__ = ["__version__", "DEFAULT_DAYS", "MIN_DAYS", "prepare", "forecast", "scan", "date", "scan_panel", "describe"]
 
 # Bounded LRU cache (max 4 entries) for full-stream grids so api.scan() stays strictly
@@ -96,9 +96,19 @@ def _window(data, days):
     return max(int((ts[-1] - ts[0]).days) + 1, int(days))
 
 
-def prepare(data, days: int | None = DEFAULT_DAYS) -> tuple[pd.DataFrame, dict]:
-    """Validate and standardize a market table into the canonical UTC schema."""
-    return prepare_frame(data, days=days)
+def prepare(data, days: int | None = DEFAULT_DAYS, splits: str = "auto") -> tuple[pd.DataFrame, dict]:
+    """Validate and standardize a market table into the canonical UTC schema.
+
+    A share split is taken out of the return of its bar. ``splits="keep"`` leaves it in, ``"drop"`` also takes out moves that
+    may be a split. Give the table that comes back to any other function: a table with its own ``ret`` column is used as it is."""
+    return prepare_frame(data, days=days, splits=splits)
+
+
+def with_splits(data, splits: str) -> pd.DataFrame:
+    """The whole table with this choice for splits."""
+    f, meta = prepare_frame(data, days=None, enforce_min_days=False, splits=splits)
+    f.attrs.update(notes=meta["notes"], rows=meta["coverage"]["rows_read"], splits=[])
+    return f
 
 
 def forecast(
@@ -186,6 +196,21 @@ def forecast(
     return fc
 
 
+def _own_columns(s: MarketStream) -> list[str]:
+    from .leaks import CARRY
+
+    return sorted(set(s.exo) - {CARRY})
+
+
+def _tries(cfg: EngineConfig, s: MarketStream) -> EngineConfig:
+    """Counts this search if it has own columns: every other set of columns on the same prices is a new chance to be lucky."""
+    from . import repeat
+
+    use = _own_columns(s)
+    k = repeat.searched({"market": (s.ts_sec, s.close)}, {x: {"market": (s.ts_sec, s.exo[x])} for x in use}) if use else None
+    return replace(cfg, own_tries=max(int(cfg.own_tries), k)) if k else cfg
+
+
 def scan(
     data,
     days: int | None = DEFAULT_DAYS,
@@ -220,6 +245,7 @@ def scan(
     s = data if isinstance(data, MarketStream) else build_stream(
         data, days=_window(data, days), presample_days=cfg.presample_days,
     )
+    cfg = _tries(cfg, s)
     with cores(cfg.n_jobs), one_blas_thread():
         res, s2, grids_full = s2_search_confirm(s, cfg)
     res["S2_confirm"] = s2
@@ -228,6 +254,10 @@ def scan(
     res["engine_version"] = __version__
     if s.bar_steps >= 288:
         res["smallest_visible"] = _smallest_visible(s)
+    if _own_columns(s) and not isinstance(data, MarketStream):
+        from .leaks import hygiene
+
+        res["hygiene"] = hygiene(data)
     out = _jsonable(res)
     _store_grids(out, grids_full)
     return out
@@ -239,11 +269,11 @@ def date(
     days: int | None = DEFAULT_DAYS,
     alpha: float = 0.02,
     segment_selective: bool = False,
-    n_perm: int = 400,
+    n_perm: int = 1999,
     config: EngineConfig | None = None,
 ) -> list[dict]:
     """Date start/stop/burst structural breaks for accepted or segment-selected programs."""
-    from .discovery.dating import date_program, segment_scan_clock
+    from .discovery.dating import decide, date_program, segment_scan_clock
 
     from .discovery import exact_run
 
@@ -310,7 +340,7 @@ def date(
             if "segment" in item:
                 d["segment"] = item["segment"]
         out.append(_jsonable(d))
-    return out
+    return decide(out, alpha)
 
 
 def scan_panel(
@@ -386,7 +416,7 @@ def describe(item: dict) -> str:
     if fam == "CLOCK-RET" and p:
         z = str(p.get("zone", "UTC"))
         zstr = f" {z}" if z != "UTC" else ""
-        return (f"clock {p.get('slot')}{zstr}: {p.get('kernel')} follows the sign of the trailing {_n(p.get('T'))}, "
+        return (f"clock {p.get('slot')}{zstr}: {p.get('kernel')} {'moves against' if (item.get('sign') or 1) < 0 else 'follows'} the sign of the trailing {_n(p.get('T'))}, "
                 f"{p.get('mode')} {_n(p.get('w'))}")
     if fam == "PERIODIC":
         # Handle BOTH nested item["program"] and flat pipeline dict (period_bars / phase_bar)!

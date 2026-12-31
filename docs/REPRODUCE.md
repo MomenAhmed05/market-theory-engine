@@ -1,12 +1,12 @@
 # Check MTE yourself
 
-These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine` 1.4.4 end-to-end.
+These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine` 1.5.0 end-to-end.
 
 ## 1. Install and forecast (under 1 minute)
 
 ```bash
-pip install "market-theory-engine==1.4.4"
-python -c "import market_theory_engine as m; print(m.__version__)"   # 1.4.4
+pip install "market-theory-engine==1.5.0"
+python -c "import market_theory_engine as m; print(m.__version__)"   # 1.5.0
 ```
 
 Run `examples/quickstart.py`:
@@ -43,7 +43,25 @@ Expected: one accepted program at weekday 14:00 UTC (`CLOCK-LOC`), passing both 
 
 Set the planted bump to `0.0` with `days=90`. Expected: `res["accepted"]` is empty. (On 1,000 realistic-background noise worlds, the default scan made a false claim in 0; before the last repair in 6 = `0.60%`.)
 
-## 4. Hidden forced seller vs permanent repricing (under 1 second)
+## 4. A column that knows the future (under 10 seconds)
+
+```python
+import numpy as np, pandas as pd, market_theory_engine as mte
+
+rng = np.random.default_rng(1)
+close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1500)))
+bars = pd.DataFrame({"ts": pd.date_range("2018-01-01", periods=1500, freq="D", tz="UTC"), "close": close})
+
+honest = lambda d: d.assign(x_a=d["close"] / d["close"].rolling(20).mean() - 1)
+leaky = lambda d: d.assign(x_a=d["close"] / d["close"].rolling(21, center=True).mean() - 1)
+scaled = lambda d: d.assign(x_a=(d["close"] - d["close"].mean()) / d["close"].std())
+for name, f in (("honest", honest), ("centered window", leaky), ("scaled with all rows", scaled)):
+    print(name, "->", mte.check_causal(f, bars)["result"], "|", [x["text"] for x in mte.hygiene(f(bars))["findings"]][:1])
+```
+
+Expected: `NO_LOOKAHEAD_FOUND` for the first function and `LOOKAHEAD` for the other two. The second part shows what the test of the finished table alone can see: it is weaker and can miss a leak.
+
+## 5. Hidden forced seller vs permanent repricing (under 1 second)
 
 ```python
 import numpy as np, market_theory_engine as mte
@@ -68,7 +86,7 @@ print("unwind detected:", r_unw["detected"], "reprice detected:", r_rep["detecte
 # Expected: unwind detected: True reprice detected: False
 ```
 
-## 5. Your own data & fresh-holdout tradeable check
+## 6. Your own data & fresh-holdout tradeable check
 
 ```bash
 mte check my_bars.parquet --days 180 --date --report
@@ -76,3 +94,5 @@ mte check my_bars.parquet --days 180 --cost-bp 10 --holdout-days 30
 ```
 
 With `--holdout-days 30`, the scan never sees the final 30 days, and cost-adjusted edge is evaluated strictly on that unseen holdout.
+
+Check again next month with `--holdout-days 60`, so that the test keeps its first day. The report then says `checked 2 times`. With `--plan-years 3` the limit for TRADEABLE is stricter from the start.

@@ -9,7 +9,13 @@ src/market_theory_engine/
   api.py                 Public API: prepare, forecast, scan, date, scan_panel, tradeable, describe
   config.py              Immutable frozen EngineConfig dataclass (zero module-level mutable state)
   stream.py              In-memory MarketStream builder (pandas 2/3 UTC epoch-second safe)
+  intake.py              Reads tables: names of columns, impossible prices, share splits; every change is a note
+  view.py                The text of all reports, one place for all commands
   tradeable.py           Fresh-holdout cost-adjusted edge evaluator
+  blocks.py              95% ranges from random blocks of days
+  leaks.py               Leak guard: own columns that know the future (check_causal, hygiene)
+  repeat.py              Repeated checks: list on this computer, stricter limit for a plan, tries with own columns
+  power.py               Patterns planted in copies of the user's file (`mte check --power`)
   check.py               One-command workflow (Binance public archive fetch + plain-English verdicts)
   card.py                PNG verdict card renderer
   parallel.py            Several cores with the same numbers on any number of them (n_jobs)
@@ -32,6 +38,7 @@ src/market_theory_engine/
     program.py           Canonical Program dataclass and episode-bar extraction
     dating.py            Segment-selective clock scanner + autocorrelation-safe block-permutation CUSUM break dater
     oov.py               Self-calibrating 4-head LightGBM out-of-vocabulary family (zero external pool)
+    echo.py              Which confirmed rules are only echoes of a stronger one, or true only against the forecast
     exact.py             Exact search: one evidence number per day, exact test that flips whole days
     exact_more.py        Clock times and calendar days crossed with an earlier move, positions in proportion to a move
     exact_run.py         Entry points of the exact search behind scan, date and tradeable
@@ -47,6 +54,8 @@ Input tables (`DataFrame`, `.parquet`, or `.csv`) are standardized into an immut
 
 - **Intraday bars (`5m`, `15m`, `60m`, `240m`):** placed on a 5-minute UTC grid of complete days (`288` slots/day) with local time-of-day indices precomputed for `UTC`, `America/New_York`, and `Europe/London` (including daylight saving transitions). Returns are coded only when the previous bar is exactly one native step earlier; missing bars drop out without imputation.
 - **Daily or coarser bars (`>= 1d`):** kept natively on their bar index without expanding onto a 5-minute grid, using an adaptive minimum warm-up (`60` bars).
+- **Share splits:** a jump of the close near a usual split ratio counts as a split only when the opening price already shows it, the range of the bar is normal and the volume fits. Then the ratio is taken out of the return of that bar, prices stay as they are, and the notes name it. A table without open, high, low and volume cannot show this, so there only 7 to 1 and more is taken out.
+- **Coverage:** the normal week of the market (which times of which weekday have bars) is learned from the table. The report counts the days and bars that are missing against it.
 
 ## 2. Causal baseline ladder & variance forecasting (`baseline/`)
 
@@ -92,13 +101,22 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 
 - **Search (first 2/3 of window):** each family runs its full search on shifted/rotated null copies of the data (within-day rotations for clocks/cycles, 7–60 whole-day shifts for state/dated/clock-return, holiday-safe non-day-multiple shifts for episode confirmation). Sequential Besag-Clifford early stopping controls family-wise error at `alpha / n_families` (`0.01` total), with an exact full-draw fallback if a GPD tail fit becomes overly heavy-tailed (`shape > 0.30`).
 - **Confirmation (unseen last 1/3):** every candidate accepted in the search third is refitted on the unseen last third and must achieve: (1) positive confirmation gain, (2) confirmation null `p <= alpha / n_candidates`, and (3) positive gain in **both halves** of the confirmation third. Overlapping accepted programs (`> 50%` episode overlap) are deduplicated in descending gain order.
+- **Echoes (`discovery/echo.py`):** strongest rule first, the effect of the rules that stand on their own (their bars, the level they move, and for a cycle the whole period) is fitted on earlier months and taken out; each later rule is scored again on the unseen last third. A rule that keeps less than half of its strength is an `echo` of its main rule. It stays in `accepted` and is not counted as a pattern. A price rule that holds against the forecast but not in the returns gets `forecast_only` and is set aside.
 - **Self-calibrating OOV (`--oov`):** fits its 4 LightGBM heads on residualized features (excluding own-volatility leakage for `abs`) over the first 2/3, distills multi-block threshold rules (`>= 2` blocks), evaluates them on the unseen last 1/3 with a 249-draw circular shift null (`alpha = 0.05/4`) and an episode-backed two-half gate check, requiring zero external reference pool and zero abstention.
 
 **Exact search (new in 1.4; `exact=True` on 5- to 30-minute bars, always on from bars of one hour).** It asks more questions: clock times and calendar days crossed with an earlier move, extreme moves and first breaks. One rule gets one evidence number for each day. The test turns the sign of whole days at random, so trades of the same day do not count twice. The first two thirds of the days propose rules, and the last third confirms them. The budget for false claims (0.001) covers all candidates of all questions together.
 
+### Echoes and rules that beat only the forecast (`echo.py`)
+
+One strong pattern makes other statements true as well. After the confirmation, the rules are sorted by their strength on the unseen third. The effect of each main rule is taken out of the returns, with weights learned on earlier months only, and each weaker rule is asked again. A rule that keeps less than half of its strength is an `echo` and names its main rule. A price rule must also hold in the returns themselves, not only in the error of the forecast; if not, it is set aside (`forecast_only`). Nothing is deleted from `accepted`. Order-flow rules have no such second check.
+
+### Own columns (`leaks.py`, `repeat.py`)
+
+Columns that start with `x_` enter the search as states. `hygiene` looks at the finished table: exact traces of a computation over all rows, and the shape of the link with later moves. `check_causal` runs the user's own function on shortened tables and on tables with changed later rows, and compares the common rows. The search with the k-th different set of own columns on the same prices needs p values that are k times as small; the list of tries is a local file.
+
 ## 4. Break dating (`discovery/dating.py`)
 
-`api.date()` tests each accepted program (or, when `segment_selective=True`, clock rules discovered across a pre-declared grid of window sub-segments so transient rules active for only 15–50% of the window are not diluted away) using daily program gains. A CUSUM scan detects `starts`, `stops`, or `bursts`, calibrated by circular permutations (automatically switching to 5-day circular block permutations when `|lag-1 autocorrelation| > 0.15`) and outputs a 90% block-bootstrap confidence interval for the switch date.
+`api.date()` tests each accepted program (or, when `segment_selective=True`, clock rules discovered across a pre-declared grid of window sub-segments so transient rules active for only 15–50% of the window are not diluted away) using daily program gains. A CUSUM scan detects `starts`, `stops`, or `bursts`, calibrated by circular permutations (automatically switching to 5-day circular block permutations when `|lag-1 autocorrelation| > 0.15`) and outputs a 90% block-bootstrap confidence interval for the switch date. The p values are corrected for the number of dated rules (Holm). A `starts` or `stops` also needs a weaker side with at most half the strength of the stronger side; a smaller change is reported as `strength_changed`.
 
 ## 5. Hidden forced-seller panel detector (`panel/unwind.py`)
 
@@ -114,3 +132,5 @@ Each family enumerates readable, typed programs, screens them rapidly, refits to
 ## 7. Test after costs (`tradeable.py`)
 
 `tradeable()` takes the rules of a scan and trades them on days after the end of that scan. Entry follows the signal, your round-trip cost is taken off each trade, and for the 95% interval the profit of each trade is split over the trading days on which it is open, and random blocks of days are drawn again (stationary bootstrap; the mean block is half the cube root of the number of days, `blocks.py`). A single trade, or trades on fewer than two days, give no interval and the answer UNDETERMINED. TRADEABLE needs an interval above zero; exact rules must also still earn when the entry is one bar later. Without new days the answer is NOT ASSESSED. The engine tests single patterns. It does not build a portfolio.
+
+With `plan_years` the rule must also beat a limit for repeated checks: score of the mean above `2.23 x sqrt(planned years / years so far)`, a sequential test in the way of O'Brien and Fleming. It holds when the test keeps its first day and grows.

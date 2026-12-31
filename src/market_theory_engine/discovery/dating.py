@@ -22,6 +22,7 @@ from . import families, fitting, nulls
 from .program import Program, bar_scores
 
 MIN_SEG = 20
+HALF = 0.5              # a start or stop leaves at most this share of the strength on the weaker side
 N_PERM = 400
 SEGMENT_BANK: tuple[tuple[float, float], ...] = (
     (0.0, 1.0),
@@ -31,6 +32,20 @@ SEGMENT_BANK: tuple[tuple[float, float], ...] = (
     (1.0 / 3.0, 2.0 / 3.0),
     (2.0 / 3.0, 1.0),
 )
+
+
+def decide(dates: list[dict | None], alpha: float) -> list[dict | None]:
+    """Which rules really start or stop? Two conditions. (1) Holm correction: with many dated rules the smallest p value is small
+    by luck; ``p`` stays, ``p_adjusted`` decides. (2) The rule works on one side only: the weaker side has at most ``HALF`` of the
+    strength of the other side. A rule that works all the time with a slightly different strength gets ``strength_changed``."""
+    have = sorted((d for d in dates if d and d.get("p") is not None), key=lambda d: d["p"])
+    top = 0.0
+    for i, d in enumerate(have):
+        top = max(top, min(1.0, d["p"] * (len(have) - i)))
+        weak, strong = sorted((d["mean_before"], d["mean_after"]), key=abs)
+        one_side = weak * np.sign(strong) <= HALF * abs(strong)
+        d.update(p_adjusted=top, rules_dated=len(have), declared=bool(top <= alpha and one_side), strength_changed=bool(top <= alpha and not one_side))
+    return dates
 
 
 def _permute_series(u: np.ndarray, rng: np.random.Generator, block_len: int = 1) -> np.ndarray:
@@ -85,6 +100,17 @@ def _burst_stat(x: np.ndarray) -> tuple[float, int, int]:
     return best_t, best_a, best_b
 
 
+def _change_day(x: np.ndarray) -> int:
+    """Number of days before the change: the maximum likelihood day for one step in the mean. The plain cumulative sum of
+    ``_cusum_stat`` is a good test, but its largest value is pulled to the middle of the data, so it gives a wrong date."""
+    n = x.size
+    k = np.arange(1, n)
+    c = np.abs(np.cumsum(x - float(np.mean(x)))[:-1]) / np.sqrt(k * (n - k.astype(np.float64)))
+    c[: MIN_SEG - 1] = 0.0
+    c[n - MIN_SEG :] = 0.0
+    return int(np.argmax(c)) + 1
+
+
 def cusum_date(
     u: np.ndarray,
     rng_seed: int = 7,
@@ -102,7 +128,8 @@ def cusum_date(
     r1 = float(np.dot(xc[:-1], xc[1:]) / denom) if denom > 0.0 else 0.0
     block_len = 5 if abs(r1) > 0.15 else 1
 
-    obs_1, k1 = _cusum_stat(x)
+    obs_1, _ = _cusum_stat(x)
+    k1 = _change_day(x)
     rng = np.random.default_rng(int(rng_seed))
     ge1 = 0
     for _ in range(int(n_perm)):
@@ -110,7 +137,8 @@ def cusum_date(
             ge1 += 1
     p1 = (1.0 + float(ge1)) / (1.0 + float(n_perm))
 
-    direction = "starts" if float(np.mean(x[k1:])) > float(np.mean(x[:k1])) else "stops"
+    # a rule with a negative effect has a negative score while it works: compare sizes
+    direction = "starts" if abs(float(np.mean(x[k1:]))) > abs(float(np.mean(x[:k1]))) else "stops"
     k_use, obs_use, p_use = k1, obs_1, p1
     burst_info = None
 
@@ -139,7 +167,7 @@ def cusum_date(
         ks_boot = []
         for _ in range(200):
             xb = fit_m + _permute_series(res, rng_ci, block_len)
-            ks_boot.append(_cusum_stat(xb)[1])
+            ks_boot.append(_change_day(xb))
         ci90 = [int(np.quantile(ks_boot, 0.05)), int(np.quantile(ks_boot, 0.95))]
     else:
         ci90 = [int(burst_info[0]), int(burst_info[1])]

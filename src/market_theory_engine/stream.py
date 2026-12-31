@@ -11,7 +11,7 @@ import pathlib
 import numpy as np
 import pandas as pd
 
-from .intake import read_text, tidy
+from .intake import KEPT, LEFT_OUT, read_text, tidy
 from .config import DEFAULT_DAYS, MIN_DAYS, PRESAMPLE_DAYS
 
 ZONES = {"NY": "America/New_York", "LON": "Europe/London"}
@@ -194,8 +194,66 @@ def _names(df: pd.DataFrame) -> str:
     return ", ".join(c[:8]) + (" ..." if len(c) > 8 else "")
 
 
-def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool = True) -> tuple[pd.DataFrame, dict]:
-    """Validate and standardize a market table into canonical UTC columns."""
+def _expected(ts: pd.DatetimeIndex, step: int) -> tuple[int, int]:
+    """(whole trading days without a bar, bars missing on the other days).
+
+    The normal week is learned from the table: a time of a weekday counts when it has a bar in at least half of the weeks.
+    So nights, weekends and early closes of an exchange are not gaps. Exchanges move against UTC twice a year, so the zone
+    with the steadiest week is used."""
+    best = None
+    for zone in ("UTC", ZONES["NY"], ZONES["LON"]):
+        loc = ts.tz_convert(zone).tz_localize(None)
+        day = (loc.normalize().as_unit("s").asi8 // 86_400).astype(np.int64)
+        slot = np.zeros(ts.size, dtype=np.int64) if step >= 288 else np.asarray((loc.hour * 12 + loc.minute // 5) // step, dtype=np.int64)
+        per = 1 if step >= 288 else -(-288 // step)
+        first, n = int(day.min()), int(day.max() - day.min()) + 1
+        have = np.zeros((n, per), dtype=bool)
+        have[day - first, slot] = True
+        week = (np.arange(n) + first) % 7
+        want = np.zeros_like(have)
+        for d in range(7):
+            m = week == d
+            if m.any():
+                want[m] = have[m].mean(0) >= 0.5
+        a, b = first, first + n - 1                                         # the table can start and end inside a day
+        want[0, : slot[day == a].min()] = False
+        want[-1, slot[day == b].max() + 1:] = False
+        lost = want & ~have
+        empty = want.any(1) & ~have.any(1)
+        got = int(empty.sum()), int(lost[~empty].sum())
+        if best is None or int(lost.sum()) < best[0]:
+            best = int(lost.sum()), got
+        if step >= 288 or not lost.any():
+            break
+    return best[1]
+
+
+def unsplit(close: np.ndarray, ts_sec: np.ndarray, meta: dict | None) -> np.ndarray:
+    """The prices on one scale, without the splits that ``prepare_frame`` took out of the returns."""
+    close = np.asarray(close, dtype=float)
+    for t, q in (meta or {}).get("splits", []):
+        close = np.where(np.asarray(ts_sec) >= int(pd.Timestamp(t).timestamp()), close / q, close)
+    return close
+
+
+def coverage(work: pd.DataFrame, rows: int, repeated: int, blank: int, step: int) -> dict:
+    """What the table holds and what it does not, for the window that is used."""
+    ok = work["close"].notna() | work["ret"].notna()
+    ts = pd.DatetimeIndex(work["ts"])[ok.to_numpy()]
+    out = {"rows_read": int(rows), "repeated_times": int(repeated), "without_price": int(blank), "bars": int(ts.size)}
+    if ts.size > 1 and step <= 288:
+        days, bars = _expected(ts, step)
+        out.update(empty_days=days, missing_bars=bars)
+    return out
+
+
+def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool = True, splits: str = "auto") -> tuple[pd.DataFrame, dict]:
+    """Validate and standardize a market table into canonical UTC columns.
+
+    A share split is taken out of the return of its bar; the prices stay. ``splits``: "auto" takes out the sure ones,
+    "drop" also the possible ones, "keep" none."""
+    if splits not in ("auto", "drop", "keep"):
+        raise ValueError(f"splits must be auto, drop or keep, not {splits}")
     if days is not None and int(days) < 1:
         raise ValueError(f"days must be 1 or more, not {days}")
     df, name = _read_any(data)
@@ -238,7 +296,9 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
 
     if not np.isfinite(work["close"] if not has_ret else work["ret"]).any():
         raise ValueError("no usable price in the table")
+    rows = len(work)
     work = work.sort_values("ts").drop_duplicates("ts", keep="last").reset_index(drop=True)
+    repeated, blank = rows - len(work), int((work["ret"] if close_c is None else work["close"]).isna().sum())
     ts_idx = pd.DatetimeIndex(work["ts"])
     ts_idx = ts_idx.tz_convert("UTC") if ts_idx.tz is not None else ts_idx.tz_localize("UTC")
     work["ts"] = ts_idx
@@ -257,6 +317,9 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
     if abs(bar_min / 5.0 - round(bar_min / 5.0)) > 1e-6:
         raise ValueError(f"bars are {bar_min:g} minutes apart; use a multiple of 5 minutes")
     off = (ts_idx.second != 0) | (ts_idx.minute % 5 != 0)
+    if off.sum() == 1 and off[-1] and len(work) > 2:      # downloads often end with the price of this moment
+        notes.append(f"the last row, {str(ts_idx[-1])[:19]}, is not a finished bar and is left out")
+        work, ts_idx, off = work.iloc[:-1].copy(), ts_idx[:-1], off[:-1]
     if off.any():                                       # for example closing times such as 14:04:59
         low = ts_idx.floor("5min")
         if not low.is_unique:
@@ -264,8 +327,19 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
         notes.append(f"{int(off.sum())} times such as {str(ts_idx[off][0])[:19]} are moved down to the 5-minute mark")
         ts_idx = low
         work["ts"] = ts_idx
+    taken = []
     if not has_ret:
         work["ret"] = work["close"].pct_change(fill_method=None)
+        if splits != "keep":
+            for t, q, sure in df.attrs.get("splits", []):
+                if sure or splits == "drop":                                                     # the rest of the move is real
+                    at = np.asarray(ts_idx == pd.to_datetime(t, utc=True).floor("5min"))           # bars may have been joined
+                    work.loc[at, "ret"] = (1.0 + work.loc[at, "ret"]) / q - 1.0
+                    taken.append([str(pd.to_datetime(t, utc=True).floor("5min")), float(q)])
+        if splits == "keep":
+            notes = [x.replace(LEFT_OUT, "It is kept, as asked") for x in notes]
+        elif splits == "drop":
+            notes = [x.replace(KEPT, LEFT_OUT) if "maybe a split" in x else x for x in notes]
 
     if days is not None:
         last_day = ts_idx.max().normalize()
@@ -290,6 +364,9 @@ def prepare_frame(data, days: int | None = DEFAULT_DAYS, enforce_min_days: bool 
         "days": int(days) if days is not None else n_days,
         "notes": notes,
     }
+    if taken:
+        meta["splits"] = taken
+    meta["coverage"] = coverage(work, df.attrs.get("rows", rows), repeated, blank, infer_bar_steps(ts_idx))
     return work, meta
 
 
@@ -412,7 +489,7 @@ def build_stream(
         tod_UTC=tod_utc,
         tod_NY=tod_ny,
         tod_LON=tod_lon,
-        dow=np.asarray(grid.dayofweek, dtype=np.int64),
+        dow=np.asarray(grid.day_of_week, dtype=np.int64),
         local_date=np.asarray(grid.normalize().tz_localize(None).values.astype("datetime64[D]")),
         caldays=caldays,
         bar_steps=step,

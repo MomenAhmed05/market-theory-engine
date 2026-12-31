@@ -1713,15 +1713,16 @@ def run_clock_ret(
         return top
 
     val, prog = _best(0)
-    ex = None
+    ex, way = None, 1.0
     if prog is not None:
         if prog["kernel"] == "FLOW":
             z, nu, rc, base = zf, nuf, rc_f, float(fr_f.total)
         else:
             z, nu, rc, base = zr, nur, rc_r, float(fr_r.total)
         bars, vals_c = _cr_program_cols(prog, sgn, tod_z[prog["zone"]], z.size)
-        full = fitting.fit(z, nu, blk, loc_cols=rc + [(bars, vals_c)], loc_signs=[0] * (len(rc) + 1), prior_n0=cfg.prior_n0).total
-        ex = float(full - base - l_struct)
+        full = fitting.fit(z, nu, blk, loc_cols=rc + [(bars, vals_c)], loc_signs=[0] * (len(rc) + 1), prior_n0=cfg.prior_n0)
+        ex = float(full.total - base - l_struct)
+        way = -1.0 if full.coef[-1, -1] < 0 else 1.0                          # with the earlier move, or against it
 
     nf = int(n_fam or len(cfg.families))
     a_f = float(cfg.alpha) / max(1, nf)
@@ -1739,7 +1740,7 @@ def run_clock_ret(
         "alpha_family": a_f, "tau": float(taus["C"]), "n_null": int(vals_n["C"].size),
         "n_planned": nplan, "k": ks["C"], "p": float(p_use) if acc else None,
         "decision": dec["C"],
-        "l_struct": l_struct, "best": prog, "G_screen": float(val), "G_exact": ex, "accepted": acc,
+        "l_struct": l_struct, "best": prog, "G_screen": float(val), "G_exact": ex, "accepted": acc, "sign": way,
     }
 
 
