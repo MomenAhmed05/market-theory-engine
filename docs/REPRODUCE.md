@@ -1,6 +1,6 @@
 # Check MTE yourself
 
-These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you verify every core capability of `market-theory-engine` 1.5.1 end-to-end.
+These self-contained checks run directly on your machine using data you generate or own. The full 15-comparison benchmark suite uses multi-year historical market datasets whose redistribution terms do not allow bundling, so these checks let you try the main functions of `market-theory-engine` 1.5.1 yourself.
 
 ## 1. Install and forecast (under 1 minute)
 
@@ -15,9 +15,9 @@ Run `examples/quickstart.py`:
 python examples/quickstart.py
 ```
 
-It generates 150 days of synthetic 5-minute bars and prints the past-only Student-t density and 12-bar variance forecast (`mu_bp`, `sigma_bp`, `dof`, `var_bp2`, `var_12_bp2`). First use compiles Numba kernels once (~5–10 seconds).
+It generates 150 days of synthetic 5-minute bars and prints the past-only Student-t density and 12-bar variance forecast (`mu_bp`, `sigma_bp`, `dof`, `var_bp2`, `var_12_bp2`). First use compiles Numba kernels once (~5–10 seconds). With `--scan` it also runs the search and break dating.
 
-## 2. Planted mechanism discovery & break dating (~30–60 seconds)
+## 2. Planted mechanism discovery (~30–60 seconds)
 
 ```python
 import numpy as np, pandas as pd, market_theory_engine as mte

@@ -1,4 +1,4 @@
-"""Quickstart: generate synthetic 5-minute bars and run forecast, scan, break dating, and simulation.
+"""Quickstart: generate synthetic 5-minute bars and run the forecast; with --scan also the search and break dating.
 
 Run:
     python examples/quickstart.py
