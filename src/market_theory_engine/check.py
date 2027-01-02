@@ -349,6 +349,7 @@ def verdicts(res: dict) -> list[dict]:
             "bp_unseen": _num(q.get("bp_per_trade")),
             "bp_any_time": _num(q.get("bp_any_time")),
             "trades_unseen": q.get("trades"),
+            **({"big_move_trades": q["big_move_trades"]} if q.get("big_move_trades") else {}),
             "echo_of": (item.get("echo") or {}).get("main"),
             "share_left": _share_left(item.get("echo")),
             "forecast_only": bool((item.get("echo") or {}).get("forecast_only")),
@@ -487,7 +488,8 @@ def check(
         warnings.filterwarnings("ignore", message="Degrees of freedom", category=RuntimeWarning)
         t0 = time.time()
         res = api.scan(scan_data, days=scan_days)
-        res["world_meta"]["coverage"] = api.prepare(data, days=n_days)[1]["coverage"]      # the whole table, also with a holdout
+        whole = api.prepare(data, days=n_days)[1]                                         # the whole table, also with a holdout
+        res["world_meta"].update({k: whole[k] for k in ("coverage", "notes")})
         if power:
             from .power import detection_limit
 

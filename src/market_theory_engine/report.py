@@ -35,7 +35,8 @@ def _mechanism_rows(res: dict, dates: list | None = None, trade: list | None = N
             "unseen_bits": _fmt(v["gain_bits_unseen"]),
             "bp": _fmt(v["bp_unseen"], 1),
             "any_time": _fmt(v["bp_any_time"], 1),
-            "trades": f"{v['trades_unseen']:,}" if v["trades_unseen"] is not None else "-",
+            "trades": (f"{v['trades_unseen']:,}" if v["trades_unseen"] is not None else "-")
+                      + (f" (WARNING: {v['big_move_trades']:,} {'holds' if v['big_move_trades'] == 1 else 'hold'} a move above 50% in one bar, check the prices)" if v.get("big_move_trades") else ""),
             "p_null": small(v["p_null"]) if v["p_null"] is not None else (v["p_null_text"] or "-"),
             "break_date": date_text(d) if d else "-",
             "tradeable": (trade_text(t, None) or "not tested, no holdout") if t else "-",

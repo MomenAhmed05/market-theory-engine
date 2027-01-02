@@ -366,13 +366,21 @@ def _own_series(v: pd.Series) -> bool:
     return len(x) > 20 and x.nunique() > 0.5 * len(x) and not x.is_monotonic_increasing and not x.is_monotonic_decreasing
 
 
-def check_causal(build, data: pd.DataFrame, cuts="auto", tol: float = 1e-9, seed: int = 0, time: str = "ts") -> dict:
+def check_causal(build, data: pd.DataFrame, cuts="auto", tol: float = 1e-9, seed: int = 0, time: str = "ts",
+                 side: dict | None = None, asof=0, max_side_cuts: int = 120) -> dict:
     """Runs ``build`` again on shortened and on changed data. A value that changes when later rows change knows the future.
 
     ``build`` gets a table and gives back a table with one row for each input row. The answer is LOOKAHEAD, NO_LOOKAHEAD_FOUND or
     CANNOT_TEST with a reason. ``not_checked`` names new columns that never react to the data, for example the day of the week: this test
-    says nothing about them."""
+    says nothing about them.
+
+    ``side``: other tables with their own publication time, ``{name: (table, time column)}``. Then ``build(data, tables)`` gets
+    them too and they are cut like the data: a side row may reach a price row only if its time is at or before the time of the
+    price row plus ``asof`` (for example "15:30:00" for daily rows dated at midnight). Without ``side`` a table that ``build``
+    reads itself is never cut, and a wrong join date divided by a price passes."""
     try:
+        if side is not None:
+            return _check_side(build, data, side, cuts, tol, seed, time, asof, max_side_cuts)
         return _check(build, data, cuts, tol, seed, time)
     except _CannotTest as e:
         return {"result": "CANNOT_TEST", "why": str(e)}
@@ -414,15 +422,7 @@ def _check(build, data: pd.DataFrame, cuts, tol: float, seed: int, time: str) ->
     if isinstance(cuts, str) and cuts == "all":
         ks = list(range(1, n))
     elif isinstance(cuts, str):
-        ks = [n - 1, n - 2, n - 5, n - 21]
-        gaps = np.flatnonzero(data[num].isna().any(axis=1).to_numpy())
-        if gaps.size:
-            ks += list(np.searchsorted(u, ts[g.choice(gaps, min(14, gaps.size), replace=False)]) + 1)
-        if n > 10:
-            step = np.diff(u.astype("int64") if u.dtype.kind == "M" else u)
-            ks += list(np.flatnonzero(step > 1.5 * np.median(step))[:: max(1, (step > 1.5 * np.median(step)).sum() // 6)][:6] + 1)
-        ks += list(g.integers(n // 4, n, 16))
-        early = [k for k in (2, 5, 10, 20, 50, 100, 200) if k < n // 4]      # a warm-up that is filled from later rows
+        ks, early = _price_cuts(data, num, ts, u, g)
     else:
         ks = list(cuts)
     ks = sorted({int(k) for k in ks if 2 <= k < n})
@@ -446,3 +446,205 @@ def _check(build, data: pd.DataFrame, cuts, tol: float, seed: int, time: str) ->
     if outside:
         raise _CannotTest(f"{', '.join(map(str, outside[:5]))} never changes when the data changes: it was made outside the function")
     return {"result": "NO_LOOKAHEAD_FOUND", "cuts": len({*ks, *early}), **({"not_checked": made} if made else {})}
+
+
+def _price_cuts(data: pd.DataFrame, num: list, ts: np.ndarray, u: np.ndarray, g: np.random.Generator) -> tuple[list, list]:
+    """The automatic cuts on the price times: the end, holes, calendar gaps and 16 random rows; and early rows for warm-up."""
+    n = len(u)
+    ks = [n - 1, n - 2, n - 5, n - 21]
+    gaps = np.flatnonzero(data[num].isna().any(axis=1).to_numpy())
+    if gaps.size:
+        ks += list(np.searchsorted(u, ts[g.choice(gaps, min(14, gaps.size), replace=False)]) + 1)
+    if n > 10:
+        step = np.diff(u.astype("int64") if u.dtype.kind == "M" else u)
+        ks += list(np.flatnonzero(step > 1.5 * np.median(step))[:: max(1, (step > 1.5 * np.median(step)).sum() // 6)][:6] + 1)
+    ks += list(g.integers(n // 4, n, 16))
+    return ks, [k for k in (2, 5, 10, 20, 50, 100, 200) if k < n // 4]
+
+
+def _clock(v) -> tuple[np.ndarray, str]:
+    """Times as whole nanoseconds (UTC for times with a zone) and the kind of time."""
+    v = pd.Series(v)
+    if v.isna().any():
+        raise _CannotTest(f"{v.name or 'a time column'} has rows without a time")
+    if isinstance(v.dtype, pd.DatetimeTZDtype):
+        return v.dt.tz_convert("UTC").dt.tz_localize(None).to_numpy("datetime64[ns]").astype("int64"), "dates with a zone"
+    if pd.api.types.is_datetime64_dtype(v):
+        return v.to_numpy("datetime64[ns]").astype("int64"), "dates without a zone"
+    if pd.api.types.is_numeric_dtype(v):
+        return v.to_numpy("float64"), "numbers"
+    raise _CannotTest(f"give {v.name or 'the time column'} as dates or numbers")
+
+
+def _noisy(t: pd.DataFrame, m: np.ndarray, g: np.random.Generator, skip: str) -> pd.DataFrame:
+    """The rows in ``m`` get other numbers and other true/false values. Other rows and other types stay as they are."""
+    new = {}
+    for c in t.columns:
+        v = t[c]
+        if c == skip:
+            continue
+        if v.dtype == bool:
+            new[c] = v.to_numpy() ^ (m & (g.random(len(m)) < 0.5))
+        elif _plain(v):
+            x = v.to_numpy(dtype=float, na_value=np.nan)
+            y = x * np.exp(g.normal(0, 0.5, len(x))) + g.normal(0, 1e-3, len(x))
+            if pd.api.types.is_integer_dtype(v):                       # large ids of kept rows must not pass through float
+                w = v.copy()
+                hit = m & ~v.isna().to_numpy()
+                w[hit] = np.round(y[hit]).astype("int64")
+                new[c] = w
+            else:
+                new[c] = np.where(m, y, x)
+    return t.assign(**new)
+
+
+def _repeats(v: pd.Series) -> bool:
+    try:
+        return v.nunique() < len(v)
+    except TypeError:                                                  # cells that hold lists
+        return False
+
+
+def _arrivals(u: np.ndarray, tables: dict, known: dict, g: np.random.Generator, limit: int) -> list[int]:
+    """Cuts just before side rows arrive (``k`` = number of price times that may not see the row; ``len(u)`` = after the
+    last price row). Rows that look like a new version of an earlier row go first: restatements are few and easy to miss."""
+    first, rest = [], []
+    for name, (t, col) in tables.items():
+        k = np.searchsorted(u, known[name], side="left")
+        key = [c for c in t.columns if c != col and not pd.api.types.is_float_dtype(t[c]) and t[c].dtype != bool and _repeats(t[c])]
+        again = t.iloc[np.argsort(known[name], kind="stable")].duplicated(key).sort_index(kind="stable").to_numpy() if key and t.index.is_unique else np.zeros(len(t), bool)
+        first += list(k[again])
+        rest += list(k)
+    pick = lambda a, n: list(g.choice(a, n, replace=False)) if len(a) > n else list(a)
+    a = np.unique([k for k in first if 1 <= k <= len(u)])
+    out = set(pick(a, limit // 2))
+    b = np.setdiff1d([k for k in rest if 1 <= k <= len(u)], list(out))
+    out |= set(pick(b, limit - len(out)))
+    if any((known[n] > u[-1]).any() for n in tables):
+        out.add(len(u))
+    return sorted(int(k) for k in out)
+
+
+def _check_side(build, data, side, cuts, tol, seed, time, asof, max_side_cuts) -> dict:
+    if not isinstance(side, dict) or not side or not all(isinstance(s, (tuple, list)) and len(s) == 2 and isinstance(s[0], pd.DataFrame) for s in side.values()):
+        raise _CannotTest('give side as {"name": (table, "time column")}')
+    g = np.random.default_rng(seed)
+    dated = isinstance(data.index, pd.DatetimeIndex)
+    data = data if dated else data.reset_index(drop=True)
+    stamp = data[time] if time in data else pd.Series(data.index if dated else np.arange(len(data)), name=time)
+    ts, kind = _clock(stamp)
+    midnight = not asof and kind != "numbers" and bool((pd.to_datetime(stamp).dt.normalize() == stamp).all())
+    if asof:
+        try:
+            a = str(asof)
+            ts = ts + (float(asof) if kind == "numbers" else pd.Timedelta(a + ":00" if a.count(":") == 1 else asof).value)
+        except (ValueError, TypeError) as e:
+            raise _CannotTest(f'asof {asof!r} is not a time after the row, for example "15:30:00"') from e
+    tables, known = {}, {}
+    for name, spec in side.items():
+        t, col = spec
+        if col not in t:
+            raise _CannotTest(f"the side table {name} has no column {col}")
+        tables[name] = (t.reset_index(drop=True), col)
+        known[name], other = _clock(t[col])
+        if other != kind:
+            raise _CannotTest(f"the times of the data are {kind} but those of {name} are {other}")
+    num = [c for c in data.columns if c != time and _plain(data[c])]
+    flags = [c for c in data.columns if c != time and data[c].dtype == bool]
+    keys = [c for c in data.columns if c == time or c not in num + flags]
+    whole = {n: t for n, (t, _) in tables.items()}
+
+    def run(d, t):
+        return _run(lambda x: build(x, {n: v.copy() for n, v in t.items()}), d, keys)
+
+    def upto(T):
+        return {n: t[known[n] <= T] for n, t in whole.items()}
+
+    def changed(T):                                                    # T None: every row
+        return {n: _noisy(t, np.ones(len(t), bool) if T is None else known[n] > T, g, tables[n][1]) for n, t in whole.items()}
+
+    full = run(data, whole)
+    if _same(full, run(data, whole), tol):
+        raise _CannotTest("the function is not repeatable")
+    other = run(_noisy(data, np.ones(len(data), bool), g, time), changed(None))
+    if list(other.columns) != list(full.columns):
+        raise _CannotTest("the function gives other columns when it gets other rows")
+    still = [c for c in full.columns if _same(full[[c]], other[[c]], tol) is None]
+    unused = []
+    for n in whole:                                                    # does the function react when this table is empty?
+        try:
+            empty = run(data, {**whole, n: whole[n].iloc[:0]})
+        except _CannotTest:
+            continue
+        if list(empty.columns) != list(full.columns):
+            continue
+        moved = [c for c in full.columns if _same(full[[c]], empty[[c]], tol) is not None]
+        still = [c for c in still if c not in moved]
+        if not moved:
+            unused.append(n)
+    if len(unused) == len(whole):
+        raise _CannotTest("the function does not use the side tables that it gets; it may read a file itself")
+    if len(still) == len(full.columns):
+        raise _CannotTest("the function ignores the data that it gets; it may read a file itself")
+    made = [c for c in still if c not in keys]
+    outside = [c for c in made if _own_series(full[c])]
+
+    u = np.unique(ts)
+    n = len(u)
+    early: list[int] = []
+    at_rows: list[int] = []
+    if isinstance(cuts, str) and cuts == "all":
+        ks = list(range(1, n + 1))
+    elif isinstance(cuts, str):
+        ks, early = _price_cuts(data, num, ts, u, g)
+        at_rows = _arrivals(u, tables, known, g, max_side_cuts)
+    else:
+        ks = list(cuts)
+    ks = sorted({int(k) for k in ks if 2 <= k < n} | ({n} if isinstance(cuts, str) and cuts == "all" else set()))
+
+    def found(bad, before, k, form):
+        i = int(np.flatnonzero(before)[bad[0]])
+        T = u[k - 1]
+        blame = []
+        for name in whole:
+            try:
+                alone = run(data, {**whole, name: whole[name][known[name] <= T]})
+            except _CannotTest:
+                continue
+            if list(alone.columns) == list(full.columns) and _same(full[before].reset_index(drop=True), alone[before].reset_index(drop=True), tol):
+                blame.append(name)
+        cut = str(stamp.iloc[int(np.flatnonzero(ts == u[k])[0])]) if k < n else "after the last row"
+        return {"result": "LOOKAHEAD", "column": bad[1], "first_row": str(stamp.iloc[i]), "cut": cut,
+                "reach": int(k - np.searchsorted(u, ts[i])), "form": form, **({"table": blame} if blame else {}),
+                **({"hint": "the rows are dated at midnight, so a side row of the same day counts as later; if you decide later in the day, give asof, "
+                            'for example asof="15:30:00"'} if midnight and blame else {})}
+
+    for k in sorted({*ks, *early, *at_rows}):
+        before = ts < u[k] if k < n else np.ones(len(ts), bool)
+        T = u[k - 1]
+        forms = ["side"]
+        if k < n and (k in ks or k in early):
+            forms = (["cut"] if k in ks else []) + ["changed", "side"]
+        for form in forms:
+            try:
+                if form == "cut":
+                    new = run(data[before], upto(T))
+                elif form == "changed":
+                    new = run(_noisy(data, ~before, g, time), changed(T))[before].reset_index(drop=True)
+                else:
+                    new = run(data, upto(T))[before].reset_index(drop=True)
+            except _CannotTest as e:
+                if form != "changed" and k < n // 3 and isinstance(e.__cause__, Exception):
+                    continue
+                raise
+            old = full[before].reset_index(drop=True)
+            if form == "cut":                                          # too few price rows: an empty column shows nothing
+                some = [c for c in new.columns if new[c].notna().any() or not old[c].notna().any()]
+                old, new = old[some], new[some]
+            bad = _same(old, new, tol)
+            if bad:
+                return found(bad, before, k, form)
+    if outside:
+        raise _CannotTest(f"{', '.join(map(str, outside[:5]))} never changes when the data changes: it was made outside the function")
+    return {"result": "NO_LOOKAHEAD_FOUND", "cuts": len({*ks, *early, *at_rows}), "side": sorted(whole),
+            **({"not_checked": made} if made else {}), **({"not_used": unused} if unused else {})}

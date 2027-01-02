@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-1f6f8b)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4b8b3b)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/LICENSE)
-[![Version](https://img.shields.io/badge/version-1.5.0-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
+[![Version](https://img.shields.io/badge/version-1.5.1-2dd4bf)](https://github.com/MomenAhmed05/market-theory-engine/blob/main/pyproject.toml)
 
 **Find the market patterns that survive a fair test. Date when they start or stop.**
 
@@ -76,8 +76,8 @@ Full tables, confidence intervals, and limits: [`docs/BENCHMARKS.md`](https://gi
 - **Synthetic generator** ([card 09](https://github.com/MomenAhmed05/market-theory-engine/blob/main/docs/figures/09_synthetic_generator.jpg)): a plain block bootstrap is better than all six models, the test stocks were used twice, and one-step prediction (TSTR loss 0.0100) trails GARCH-t (0.0023) and GJR-GARCH (0.0025).
 - **Limits for large losses:** at 5 and 15 minutes the forecast fails the strict value-at-risk test on all 15 markets since large losses appear in clusters. At 4 hours 10 of 15 pass. The rivals are close to this: GARCH-t passes on 1 market at 5 and 15 minutes, 4 at 60 minutes (engine 3) and 8 at 4 hours.
 - **Order-flow rules** are the weakest kind. In a test on later time of real coins (some of these markets had been looked at before) most of the 14 main ones did not hold later, while all 8 main price rules did.
-- **The leak guard sees only a part.** The test of the finished table finds few hidden leaks (46 of 270 in a blind test). `mte.check_causal` found all 270, but it needs the function that makes your column. Neither can see revised values or a wrong publication date.
-- **Splits:** about one split in five is still missed (268 of 346 found in a test on US stocks) and stays in the returns, as before. **Reverse splits** (fewer shares, a higher price) are mostly missed. About half of the missed ones are named in a note; `--splits drop` takes these out too.
+- **The leak guard sees only a part.** The test of the finished table finds few hidden leaks (46 of 270 in a blind test). `mte.check_causal` found all 270, but it needs the function that makes your column. When your column joins another table, give that table with `side=`, so that its rows are cut at their own publication time too. Neither test can see revised values or a publication date that is wrong in the table.
+- **Splits:** about one split in five is still missed (1.5.0 found 268 of 346 in a test on US stocks) and stays in the returns. About half of the missed ones are named in a note; `--splits drop` takes these out too. **Reverse splits** (fewer shares, a higher price) are found since 1.5.1 when fewer shares are traded after the rise. Some are still missed, above all in thinly traded stocks, and the ratio is an estimate. Use adjusted prices when you can.
 - **Bid prices:** a clock rule on bid prices can be only a wider spread. Two rules that earlier versions listed at the daily currency rollover are mostly this.
 - **The test after costs has limits:** it does not correct for many rules (with 10 rules without any profit, about 22% of scans show at least one false TRADEABLE), each new check is one more chance for a false result (`--plan-years` helps), a fixed cost is wrong when the spread widens at the time of the rule, and the default entry includes the opening gap (use `fill="open"`).
 
@@ -109,7 +109,7 @@ pip install "market-theory-engine[mcp]"
 Verify:
 
 ```bash
-mte --version    # market-theory-engine 1.5.0
+mte --version    # market-theory-engine 1.5.1
 ```
 
 ## Quick start
@@ -128,7 +128,7 @@ mte check my_bars.parquet --cost-bp 10 --holdout-days 30
 The report is short (made-up market with a rise at 09:00 UTC):
 
 ```text
-mte 1.5.0 check | five
+mte 1.5.1 check | five
 
 data       2025-01-01 .. 2025-03-06 23:55, 18,720 5-minute bars
 coverage   21,600 rows read, no gaps
@@ -151,7 +151,7 @@ saved      mte_check_out: five.json, five_findings.json, five_card.png
 
 Tables may use commas, semicolons or tabs as delimiters, can contain standard column names (such as `Date`, `Adj Close`, `timestamp`, Unix times), and text numbers. The report lists every change made to your data on a `note` line.
 
-Every report starts with a `coverage` line: rows read, rows dropped and gaps. A share split in unadjusted prices is taken out of the return when price, range and volume all look like one; `--splits keep` or `--splits drop` changes that. A weaker copy of a rule is listed under it as an `echo` and is not counted as one more pattern. `mte check my_bars.parquet --power --cost-bp 10 --jobs 4` plants time-of-day and weekday patterns of known size in copies of your data and reports the size that the search finds in 80% of them (slow).
+Every report starts with a `coverage` line: rows read, rows dropped and gaps. A share split in unadjusted prices is taken out of the return when price, range and volume all look like one; `--splits keep` or `--splits drop` changes that. When trades of a rule hold a move above 50% in one bar, the line of that rule says so with a WARNING: the profit then contains a wild move or a fault in the file, so check the prices. A weaker copy of a rule is listed under it as an `echo` and is not counted as one more pattern. `mte check my_bars.parquet --power --cost-bp 10 --jobs 4` plants time-of-day and weekday patterns of known size in copies of your data and reports the size that the search finds in 80% of them (slow).
 
 ### Python
 
@@ -188,6 +188,13 @@ for item, t in zip(early["accepted"], mte.tradeable(bars, early, cost_bp=10, hol
 def add_columns(d):
     return d.assign(x_trend=d["close"] / d["close"].rolling(48).mean() - 1)
 print(mte.check_causal(add_columns, bars)["result"])        # LOOKAHEAD, NO_LOOKAHEAD_FOUND or CANNOT_TEST
+
+# The same for a column from a second table: give the table and the column with its publication time.
+news = pd.DataFrame({"published": bars["ts"].iloc[::500], "surprise": range(len(bars.iloc[::500]))})
+def add_news(d, tables):
+    known = pd.merge_asof(d[["ts"]], tables["news"], left_on="ts", right_on="published")
+    return d.assign(x_news=known["surprise"].to_numpy())
+print(mte.check_causal(add_news, bars, side={"news": (news, "published")})["result"])
 
 # 7. Fit and simulate realistic synthetic market bars (standalone / opt-in)
 gen = mte.MTEGenV3().fit(bars)

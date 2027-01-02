@@ -29,7 +29,7 @@ COST_ASSUMPTION = (
 NO_HOLDOUT_REASON = "no fresh holdout: the last third confirmed this pattern"
 _SAME_WINDOW_KEYS = (
     "n_firings", "gross_bp", "net_bp", "interval_bp", "gross_interval_bp", "break_even_bp",
-    "verdict", "cost_bp_mean", "cost_bp_min", "cost_bp_max",
+    "verdict", "cost_bp_mean", "cost_bp_min", "cost_bp_max", "big_move_trades",
 )
 COST_ASSUMPTION_PER_BAR = (
     "cost_bp is a per-bar round-trip schedule: half the entry-bar cost and half the exit-bar "

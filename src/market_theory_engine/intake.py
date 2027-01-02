@@ -20,6 +20,8 @@ MORE_CLOSE = ("closing price", "close price", "close_price", "closeprice", "px_l
               "settlement", "settlement price", "settle_price", "c", "adj close", "adj_close", "adjusted close", "value")
 NUMBERS = ("close", "ret", "open", "high", "low", "volume", "flow", "oi")
 SPLITS = (2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50, 100, 1000)
+REVERSE = (3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100, 200)       # usual reverse splits, then the rarer ones
+REVERSE_RARE = (7, 9, 16, 18, 35, 60, 75, 80, 125, 150, 250)
 LEFT_OUT = "The split is taken out of the return"
 KEPT = "It is kept; use adjusted prices if it is not real"
 _D3 = re.compile(r"^\s*(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4})")
@@ -111,6 +113,27 @@ def times(x: pd.Series, notes: list[str]) -> pd.Series:
     return x
 
 
+def reverse_size(i: int, wide: np.ndarray, dt: np.ndarray, gap: np.ndarray | None, volume: np.ndarray | None) -> float | None:
+    """The size of the reverse split (fewer shares, a higher price) behind the rise ``i``, or None when it can be a real rise.
+
+    A real rise by a factor of 2.5 or more brings many more traded shares. After a reverse split there are fewer shares, so fewer
+    are traded, while the money traded stays in its usual range. This also holds for stocks that move wildly, where the signs in
+    ``split_size`` say nothing. The opening price shows the ratio only roughly, so it can be a neighbour such as 9 for 10. A long
+    pause in trading gives no answer. ``dt``: time since the bar before. Only this bar and earlier ones are used."""
+    if gap is None or volume is None or i < 20 or not np.isfinite(gap[i]) or gap[i] < np.log(2.5):
+        return None
+    same = np.flatnonzero(wide[:i] == wide[i])[-60:]
+    if same.size < 3 or dt[i] > 4.0 * np.median(dt[same]) or not (np.isfinite(volume[i]) and volume[i] > 0):
+        return None
+    usual = max(float(np.nanmedian(np.r_[volume[i - 5 : i], 0.0])), float(np.nanmedian(np.r_[volume[same[-5:]], 0.0])))
+    if usual <= 0:
+        return None
+    less = np.log(volume[i] / usual)
+    if less > -0.1 * gap[i] or less + gap[i] > 2.5:
+        return None
+    return float(min((*REVERSE, *REVERSE_RARE), key=lambda k: abs(gap[i] - np.log(k)) + (0.055 if k in REVERSE_RARE else 0.0)))
+
+
 def split_size(i: int, g: np.ndarray, wide: np.ndarray, gap: np.ndarray | None, span: np.ndarray | None, volume: np.ndarray | None) -> float | None:
     """The size of the split behind move ``i``, or None when it can be a real move.
 
@@ -175,7 +198,10 @@ def prices(c: pd.Series, notes: list[str], when: pd.Series, more: pd.DataFrame |
         said = 0
         for i in big:
             f = float(np.exp(abs(g[i])))
-            q = split_size(int(i), g, wide, gap, span, vol)
+            back = reverse_size(int(i), wide, dt, gap, vol) if g[i] > 0 else None
+            q = back or split_size(int(i), g, wide, gap, span, vol)
+            if q and g[i] > 0 and vol is not None and i > 0 and 0 < vol[i] >= np.nanmedian(np.r_[vol[max(0, i - 5) : i], 0.0]):
+                back = q = None                                            # a rise with more traded shares is a real one
             near = min((1.5, *SPLITS), key=lambda z: abs(np.log(f / z)))
             maybe = abs(np.log(f / near)) < 0.06
             if q is None and f <= 1.85 and not (near == 1.5 and abs(np.log(f / 1.5)) < 0.03):
@@ -190,9 +216,11 @@ def prices(c: pd.Series, notes: list[str], when: pd.Series, more: pd.DataFrame |
                 text = f"{word}: {f'close to {size}, maybe a split' if maybe else 'check it'}. {KEPT}"
             elif own_ret:
                 text = f"{word}: a split of {size}. The table has its own returns, and they are used as they are"
+            elif back:
+                text = f"{word}: a reverse split of about {q:g} to 1. {LEFT_OUT}; use adjusted prices for the exact ratio"
             else:
                 text = f"{word}: a split of {size}. {LEFT_OUT}"
-            if said <= 5:
+            if said <= 5 or q is not None:                                 # a split that is taken out is always named
                 notes.append(text)
     return pd.Series(v, index=c.index)
 

@@ -94,3 +94,78 @@ def test_scan_and_check_show_the_warning_and_find_the_same_rules(tmp_path):
     assert texts and all("may know the future" in x for x in texts)
     assert not any("WARNING" in x for x in view.patterns(mte.scan(good, days=None)))
     assert "hygiene" not in mte.scan(good.drop(columns="x_sig"), days=None)
+
+
+def _side_world(seed=0, n=600):
+    """Daily prices of three symbols and a filing table with late restatements. Made-up data."""
+    g = np.random.default_rng(seed)
+    dates = pd.bdate_range("2018-01-01", periods=n, tz="America/New_York")
+    rows, filings = [], []
+    for j, s in enumerate("ABC"):
+        rows.append(pd.DataFrame({"ts": dates, "sym": s, "close": 40 * np.exp(np.cumsum(g.normal(0, 0.02, n)))}))
+        for e in range(5 + j, n, 63):
+            acc = dates[e] + pd.Timedelta(days=int(g.integers(30, 55))) + pd.Timedelta(minutes=int(g.integers(360, 1140)))
+            book = float(g.lognormal(3, 0.3))
+            filings.append((s, dates[e], acc, book))
+            if g.random() < 0.15:
+                filings.append((s, dates[e], acc + pd.Timedelta(days=int(g.integers(30, 200))), book * 0.5))
+    data = pd.concat(rows).sort_values(["ts", "sym"]).reset_index(drop=True)
+    return data, pd.DataFrame(filings, columns=["sym", "period_end", "accepted_at", "book"])
+
+
+def _joined(d, table, on, when):
+    left = pd.DataFrame({"sym": d["sym"].to_numpy(), "at": when.reset_index(drop=True), "i": np.arange(len(d))})
+    right = table.sort_values(on, kind="stable")[["sym", on, "book"]]
+    m = pd.merge_asof(left.sort_values("at", kind="stable"), right, left_on="at", right_on=on, by="sym").sort_values("i")
+    return m["book"].set_axis(d.index)
+
+
+_LATE = pd.Timedelta("15:30:00")
+
+
+def _honest(d, t):
+    return pd.DataFrame({"x_bm": _joined(d, t["filings"], "accepted_at", d["ts"] + _LATE) / d["close"]})
+
+
+def _period_end(d, t):
+    return pd.DataFrame({"x_bm": _joined(d, t["filings"], "period_end", d["ts"] + _LATE) / d["close"]})
+
+
+def _restated(d, t):
+    f = t["filings"].sort_values("accepted_at", kind="stable")
+    f = f.assign(book=f.groupby(["sym", "period_end"])["book"].transform("last")).drop_duplicates(["sym", "period_end"])
+    return pd.DataFrame({"x_bm": _joined(d, f, "accepted_at", d["ts"] + _LATE) / d["close"]})
+
+
+def _same_day(d, t):
+    f = t["filings"].assign(day=t["filings"]["accepted_at"].dt.normalize()).sort_values("accepted_at", kind="stable")
+    return pd.DataFrame({"x_bm": _joined(d, f, "day", d["ts"]) / d["close"]})
+
+
+@pytest.mark.parametrize("build", [_period_end, _restated, _same_day])
+def test_replay_finds_a_wrong_join_date_in_a_side_table(build):
+    for seed in range(3):
+        data, f = _side_world(seed)
+        r = mte.check_causal(build, data, side={"filings": (f, "accepted_at")}, asof="15:30:00")
+        assert (r["result"], r["column"], r["table"]) == ("LOOKAHEAD", "x_bm", ["filings"]), r
+
+
+def test_replay_blames_no_honest_side_join_and_the_old_call_misses_the_leak():
+    for seed in range(3):
+        data, f = _side_world(seed)
+        assert mte.check_causal(_honest, data, side={"filings": (f, "accepted_at")}, asof="15:30:00")["result"] == "NO_LOOKAHEAD_FOUND"
+    assert mte.check_causal(lambda d: _period_end(d, {"filings": f}), data)["result"] == "NO_LOOKAHEAD_FOUND"    # why side= exists
+    r = mte.check_causal(lambda d, t: _honest(d, {"filings": f}), data, side={"filings": (f, "accepted_at")}, asof="15:30:00")
+    assert r["result"] == "CANNOT_TEST" and "does not use" in r["why"]
+
+
+def test_a_forgotten_asof_gives_a_hint_and_wrong_inputs_give_a_reason():
+    data, f = _side_world(1)
+    r = mte.check_causal(_honest, data, side={"filings": (f, "accepted_at")})
+    assert r["result"] == "LOOKAHEAD" and "asof" in r["hint"]
+    assert "hint" not in mte.check_causal(_period_end, data, side={"filings": (f, "accepted_at")}, asof="15:30")
+    for side in ({}, f, {"filings": f}, {"filings": (f, "no_such")}):
+        assert mte.check_causal(_honest, data, side=side)["result"] == "CANNOT_TEST"
+    assert "asof" in mte.check_causal(_honest, data, side={"filings": (f, "accepted_at")}, asof="close")["why"]
+    lists = f.assign(tags=[["a"]] * len(f))
+    assert mte.check_causal(_honest, data, side={"filings": (lists, "accepted_at")}, asof="15:30")["result"] == "NO_LOOKAHEAD_FOUND"

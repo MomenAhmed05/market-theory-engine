@@ -161,11 +161,17 @@ def _cum(G: np.ndarray) -> np.ndarray:
 
 
 def outright_returns(P: Panel) -> np.ndarray:
-    """Return in bp minus carry."""
-    r = np.clip(np.nan_to_num(P.r), -5000, 5000).astype(np.float64)
+    """Return in bp minus carry, as it was. Only for printed profit and tradeable(): the search cuts large moves, this does not."""
+    r = np.nan_to_num(P.r).astype(np.float64)
     if CARRY in P.exo:
         r -= np.nan_to_num(P.exo[CARRY])
     return np.where(np.isfinite(P.r), r, 0.0)
+
+
+def big_move_trades(P: Panel, i: np.ndarray, start: np.ndarray, w: int) -> int:
+    """Trades that hold a one-bar move above 50% (a wild market, or a file error such as a split): their profit contains it."""
+    hit = _cum((np.abs(np.nan_to_num(P.r)) > 5000).astype(np.float64))
+    return int((hit[start + w, i] > hit[start, i]).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -1005,10 +1011,11 @@ class ExactScanner(MoreMixin):
         d = t // b - d0
         n, g = np.bincount(d, minlength=d1 - d0), np.bincount(d, x, minlength=d1 - d0)
         mu = float(x.mean())
+        big = big_move_trades(self.P, i, t + lag, w)
         bars = int(np.isfinite(self.P.r[d0 * b:d1 * b]).sum())                      # the same trade at any time: average move of all bars
         drift = float((C[d1 * b] - C[d0 * b]).sum()) / max(1, bars) * w * float(np.mean(sg))
         return {"trades": int(t.size), "bp_per_trade": mu, "bp_any_time": drift, "se_bp": float(np.sqrt(((g - mu * n) ** 2).sum()) / n.sum()),
-                "trades_per_day": float(t.size / max(1, d1 - d0))}
+                "trades_per_day": float(t.size / max(1, d1 - d0)), **({"big_move_trades": big} if big else {})}
 
     # -- run ----------------------------------------------------------------
     def run(self) -> dict:

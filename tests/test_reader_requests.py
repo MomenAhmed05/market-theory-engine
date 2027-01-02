@@ -30,7 +30,7 @@ def test_a_split_gives_the_same_returns_and_forecast_as_adjusted_prices(q):
     raw = _split(d, 650, q)
     a, (b, meta) = mte.prepare(d, days=None)[0], mte.prepare(raw, days=None)
     np.testing.assert_allclose(a["ret"], b["ret"], atol=1e-12)
-    assert np.allclose(b["close"], raw["close"]) and "a split of" in " ".join(meta["notes"])
+    assert np.allclose(b["close"], raw["close"]) and "split of" in " ".join(meta["notes"])
     if q == 7.0:
         x, y = mte.forecast(d, days=None), mte.forecast(raw, days=None)
         np.testing.assert_allclose(x["var_bp2"], y["var_bp2"], rtol=1e-6)
@@ -149,3 +149,56 @@ def test_the_price_of_this_moment_in_the_last_row_is_left_out():
     live = pd.concat([d, pd.DataFrame({"ts": [d["ts"].iloc[-1] + pd.Timedelta(minutes=2, seconds=44)], "close": [100.0]})], ignore_index=True)
     f, meta = mte.prepare(live)
     assert len(f) == len(d) and "not a finished bar" in " ".join(meta["notes"])
+
+
+def _reverse(d, i, q, wild=0.0):
+    """The same market with q old shares for 1 new one before row i; ``wild`` adds large moves before it."""
+    out = d.copy()
+    g = np.random.default_rng(3)
+    z = np.exp(np.where(np.arange(len(d)) < i - 1, wild * g.choice([-1.0, 1.0], len(d)), 0.0))
+    for c in ("open", "high", "low", "close"):
+        out[c] = out[c] * z
+        out.loc[: i - 1, c] /= q
+    out.loc[: i - 1, "volume"] *= q
+    return out
+
+
+@pytest.mark.parametrize("q", [4.0, 10.0, 30.0])
+@pytest.mark.parametrize("wild", [0.0, 0.2])
+def test_a_reverse_split_is_not_a_rise_also_in_a_wild_stock(q, wild):
+    f, meta = mte.prepare(_reverse(_stock(), 650, q, wild), days=None)
+    assert abs(f["ret"][650]) < 0.45 and "reverse split of about" in " ".join(meta["notes"])
+    assert [round(x[1]) for x in meta["splits"]] == [round(q)]
+
+
+@pytest.mark.parametrize("shares", [1.05, 3.0, 40.0])
+def test_a_real_rise_with_more_traded_shares_stays(shares):
+    d = _stock()
+    for c in ("open", "high", "low", "close"):
+        d.loc[650:, c] *= 5.0
+    d.loc[650, "volume"] = shares * d["volume"][645:650].median()
+    f, meta = mte.prepare(d, days=None)
+    assert f["ret"][650] > 3.0 and not meta.get("splits")
+
+
+def test_a_reverse_split_decision_never_needs_later_bars():
+    raw = _reverse(_stock(), 650, 10.0, 0.2)
+    a, b = mte.prepare(raw, days=None)[0], mte.prepare(raw[:651], days=None)[0]
+    assert np.allclose(a["ret"][1:651], b["ret"][1:651])
+
+
+def test_the_split_note_is_the_same_with_a_holdout(tmp_path):
+    from market_theory_engine import check
+
+    g, n = np.random.default_rng(3), 400
+    c, v = 30 * np.exp(np.cumsum(g.normal(0, 0.015, n))), g.lognormal(13, 0.2, n)
+    c[200:] /= 7
+    v[200:] *= 7
+    o = np.r_[30.0, c[:-1]]
+    o[200] /= 7
+    day = pd.bdate_range("2022-01-03", periods=n, tz="UTC")
+    d = pd.DataFrame({"ts": day, "open": o, "high": np.maximum(o, c) * 1.005, "low": np.minimum(o, c) * 0.995, "close": c, "volume": v})
+    d.to_csv(tmp_path / "s.csv", index=False)
+    for i, more in enumerate(({}, {"cost_bp": 5.0, "holdout_days": 60})):
+        text = check.check(str(tmp_path / "s.csv"), out=str(tmp_path / f"o{i}"), card=False, **more)["summary"]
+        assert "a split of 7 to 1. The split is taken out of the return" in text and "its own returns" not in text

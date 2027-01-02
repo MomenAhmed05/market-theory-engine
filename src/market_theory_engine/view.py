@@ -162,7 +162,7 @@ def trade_text(t: dict, cost_bp) -> str:
     lo, hi = t["interval_bp"]
     if lo is None:
         return f"{c}: {t['verdict']}, net {t['net_bp']:.2f} bp per trade, {t['n_firings']} trades, too few trades for a range"
-    return f"{c}: {t['verdict']}, net {t['net_bp']:.2f} [{lo:.2f}, {hi:.2f}] bp per trade, {t['n_firings']} trades, break-even {t['break_even_bp']:.2f} bp"
+    return f"{c}: {t['verdict']}, net {t['net_bp']:.2f} [{lo:.2f}, {hi:.2f}] bp per trade, {t['n_firings']} trades, break-even {t['break_even_bp']:.2f} bp{big_moves(t)}"
 
 
 def date_text(d: dict) -> str:
@@ -181,9 +181,14 @@ def any_time(bp) -> str:
     return "" if bp is None else f" (the same trade at any time: {bp:+.1f})"
 
 
+def big_moves(x: dict) -> str:
+    n = x.get("big_move_trades")
+    return f"; WARNING: {n:,} of these trades {'holds' if n == 1 else 'hold'} a move above 50% in one bar, check the prices" if n else ""
+
+
 def unseen(x: dict) -> str:
     if x["bp_unseen"] is not None:
-        return f"unseen {x['bp_unseen']:+.1f} bp per trade before costs{any_time(x['bp_any_time'])}, {x['trades_unseen']:,} trades"
+        return f"unseen {x['bp_unseen']:+.1f} bp per trade before costs{any_time(x['bp_any_time'])}, {x['trades_unseen']:,} trades{big_moves(x)}"
     return f"unseen +{x['gain_bits_unseen']:.1f} bits" if x["gain_bits_unseen"] is not None else ""
 
 

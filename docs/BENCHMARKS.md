@@ -1,6 +1,6 @@
 # Benchmarks (v1.4 and v1.5)
 
-Every number below was measured with **Market Theory Engine 1.4**, or with a part of 1.3 that 1.4 did not change; those parts are marked "same as v1.3". Results of 1.5.0 are named: sections 7, 12 and 14. On round-the-clock files without a split the forecasts and the search of 1.5.0 give the same numbers as 1.4.4; on markets with opening hours the exact search of 1.5.0 finds more (section 14e). Forecasts use the past only. For the closed exam, the noise worlds and the other made-up worlds, the rules were fixed before the data was scored. **The real markets are different:** the 15 markets of sections 1 and 3 and the 40 US stocks were known while v1.3 and v1.4 were built. They show how the models compare on the same bars, and they are not a test on closed years. Results on practice data are marked as practice. Losses are listed with the same space as wins.
+Every number below was measured with **Market Theory Engine 1.4**, or with a part of 1.3 that 1.4 did not change; those parts are marked "same as v1.3". Results of 1.5.0 are named: sections 7, 12 and 14. Version 1.5.1 does not change the forecasts or the search on files without a split; it was not measured again on these benchmarks, and the split numbers in section 14d belong to 1.5.0. On round-the-clock files without a split the forecasts and the search of 1.5.0 give the same numbers as 1.4.4; on markets with opening hours the exact search of 1.5.0 finds more (section 14e). Forecasts use the past only. For the closed exam, the noise worlds and the other made-up worlds, the rules were fixed before the data was scored. **The real markets are different:** the 15 markets of sections 1 and 3 and the 40 US stocks were known while v1.3 and v1.4 were built. They show how the models compare on the same bars, and they are not a test on closed years. Results on practice data are marked as practice. Losses are listed with the same space as wins.
 
 The 15 chart cards in [`figures/`](figures) show the same results; card 15 lists all 15 comparisons.
 
@@ -457,7 +457,7 @@ All worlds in this section are made up unless the text says something else.
 | `check_causal`, 14 shapes of leaks and 22 honest shapes (text, very small, filled, yes/no columns) | **560 of 560** | 0 of 880 |
 | `hygiene`, the finished table alone, on the same 270 blind leaks | 46 of 270 | - |
 
-`check_causal` needs the function that makes the column. The test of the finished table runs by itself in every scan, but it misses most hidden leaks. Neither can see revised values, a wrong publication date, or markets that no longer exist.
+`check_causal` needs the function that makes the column. These numbers were measured with one table. Since 1.5.1 it can also cut other tables at their publication time (`side=`); that part has unit tests, but no number here. The test of the finished table runs by itself in every scan, but it misses most hidden leaks. Neither can see revised values, a wrong publication date, or markets that no longer exist.
 
 ### 14b. Checking the same data every month
 
@@ -490,9 +490,9 @@ It has a price. A real column, 2,500 daily bars, 100 markets for each strength o
 
 Weak links are mostly missed, also at the first try: a link of 0.2 is already strong for real daily data. Put all columns of one idea into one file; that is one try.
 
-### 14d. Splits
+### 14d. Splits (measured with 1.5.0)
 
-Real daily prices, unadjusted. The rule was chosen on 129 US stocks and then checked on 129 others: 268 of 346 splits found, and 1 of 417 other moves of 1.4 times or more taken for a split. On 26 coins (up to June 2023, bars of 5 minutes to 1 day) with 96 moves above 40%, no real move was taken out. The missed splits stay in the returns, as before. **Reverse splits** (fewer shares, a higher price) are mostly missed: such stocks have often made very large moves shortly before, and then the engine cannot tell a split from a real move. `--splits drop` also takes out the moves that are only named as a possible split.
+Real daily prices, unadjusted. The rule was chosen on 129 US stocks and then checked on 129 others: 268 of 346 splits found, and 1 of 417 other moves of 1.4 times or more taken for a split. On 26 coins (up to June 2023, bars of 5 minutes to 1 day) with 96 moves above 40%, no real move was taken out. The missed splits stay in the returns, as before. **Reverse splits** (fewer shares, a higher price) were mostly missed in 1.5.0: such stocks have often made very large moves shortly before, and then these signs cannot tell a split from a real move. Version 1.5.1 has a separate test for them, which looks at the number of traded shares. We give no hit rate for it yet. `--splits drop` also takes out the moves that are only named as a possible split.
 
 ### 14e. Markets with opening hours
 

@@ -184,5 +184,6 @@ def trade_items(P: exact.Panel, items: list[dict], cfg: EngineConfig, cost_bp: f
         extra_cost = {"cost_bp_min": float(np.min(cost)), "cost_bp_max": float(np.max(cost))} if cost_vec is not None else {}
         out.append({**rec, "gross_bp": float(g.mean()), "net_bp": float((g - cost).mean()), "interval_bp": [lo, hi],
                     "gross_interval_bp": [glo, ghi], "break_even_bp": float(g.mean()), "net_bp_one_bar_later": nl,
-                    "cost_bp_mean": float(np.mean(cost)), **extra_cost, "n_days": int(np.unique(day).size), **L, "verdict": v})
+                    "cost_bp_mean": float(np.mean(cost)), **extra_cost,
+                    **({"big_move_trades": big} if (big := exact.big_move_trades(P, i, t + lag, w)) else {}), "n_days": int(np.unique(day).size), **L, "verdict": v})
     return out

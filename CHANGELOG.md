@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.1
+
+A maintenance release. On data without a split, the forecasts and the search give the same numbers as 1.5.0.
+
+### Fixed
+- **Reverse splits** (fewer shares, a higher price) were mostly read as huge rises. A 10 to 1 reverse split counted as a rise of about 900%. Now a rise of 2.5 times or more, with fewer traded shares than usual, is taken out of the return and named. A rise with at least the usual number of traded shares always stays. Some reverse splits are still missed, above all in thinly traded stocks, and the ratio is an estimate, so use adjusted prices when you can.
+- **Moves above 50% in one bar were cut in the printed profit of the exact rules, also in `tradeable()`.** A rule could look better than it was. In a made-up market with three falls of 60%, the printed gain was 7.7 bp a trade; with the true moves it is 2.5 bp. The profit now uses each move as it was. The search and its proof still cut such moves, so they find the same rules.
+- **A warning for such trades.** The text report, the Markdown and HTML reports and `tradeable()` say how many trades hold a move above 50% in one bar. If that move is a fault in your file, check the prices.
+- **Wrong note about splits with `--holdout-days`.** `mte check` said "The table has its own returns" although the split had been taken out. The numbers were right. The note is now the same with and without a holdout.
+
+### New
+- **`check_causal` can test a column that joins another table.** `check_causal(build, data, side={"name": (table, "time column")}, asof="15:30:00")` also cuts the other tables, each at its own publication time. Before, a join on the wrong date could pass. It cannot see a table that your function reads by itself, or a value that was already wrong inside a table.
+
 ## 1.5.0
 
 The tool now says more about what can be wrong: with your own columns, with the file, and with a rule that you check again and again. Splits, the dates of changes, and markets with opening hours are repaired. The search finds the same rules as 1.4.4 on round-the-clock data without a split. What changes there is the report: weaker copies of a rule, and rules that beat only the forecast, are no longer counted as patterns.
